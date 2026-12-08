@@ -130,23 +130,54 @@ class EmbeddingService:
                 "Failed to generate batch embeddings"
             ) from exc
 
+    _ACRONYMS = {"sql", "api", "os", "ip", "tcp", "udp", "dns", "http", "https", "css", "html", "xml", "json", "ml", "ai", "db", "cpu", "ram", "io"}
+    _GENERIC_STOPWORDS = {
+        "example", "examples", "table", "tables", "query", "queries", "output",
+        "input", "value", "values", "statement", "statements", "using", "based",
+        "data", "result", "results", "column", "columns", "row", "rows",
+        "characteristics", "processed", "process", "method", "methods", "type", "types",
+        "number", "numbers", "name", "names", "list", "following", "given", "write"
+    }
+
+    def _is_valid_concept_candidate(self, kw: str) -> bool:
+        """Filter out identifiers (snake_case), numbers, and generic filler words."""
+        lower = kw.lower().strip()
+        if not lower or "_" in lower or any(ch.isdigit() for ch in lower):
+            return False
+        if not lower.isalpha():
+            return False
+        if len(lower) < 3 and lower not in self._ACRONYMS:
+            return False
+        if lower in self._GENERIC_STOPWORDS:
+            return False
+        return True
+
     def extract_keywords(self, text: str, top_n: int = 2) -> List[str]:
-        """Extract distinct single-word concepts from text using KeyBERT with MMR."""
+        """Extract distinct, filtered single-word concept candidates using KeyBERT with MMR."""
         if not text or not text.strip():
             return []
 
         if not self.is_loaded() or self.kw_model is None:
             raise RuntimeError("Embedding model is not loaded")
 
-        keywords = self.kw_model.extract_keywords(
+        raw_keywords = self.kw_model.extract_keywords(
             text,
             keyphrase_ngram_range=(1, 1),
             stop_words="english",
             use_mmr=True,
             diversity=0.7,
-            top_n=top_n
+            top_n=10
         )
-        return [kw[0].title() for kw in keywords]
+
+        filtered: List[str] = []
+        for kw, _score in raw_keywords:
+            if self._is_valid_concept_candidate(kw):
+                formatted = kw.upper() if kw.lower() in self._ACRONYMS else kw.title()
+                if formatted not in filtered:
+                    filtered.append(formatted)
+                if len(filtered) >= top_n:
+                    break
+        return filtered
 
 
 embedding_service = EmbeddingService()

@@ -111,12 +111,13 @@ public class PdfProcessingService {
                             
                             chunkRepository.save(chunk);
                             
-                            // Map to Existing Concepts (strict matching) & Dynamic Concepts
+                            // Hybrid: Match verified concepts first; only fall back to filtered candidate suggestions if no verified match found
                             if (analysis != null) {
+                                int matched = 0;
                                 if (analysis.chunk_embedding != null) {
-                                    chunkRepository.linkChunkToConcepts(chunk.getId(), analysis.chunk_embedding);
+                                    matched = chunkRepository.linkChunkToConcepts(chunk.getId(), analysis.chunk_embedding);
                                 }
-                                if (analysis.extracted_concepts != null) {
+                                if (matched == 0 && analysis.extracted_concepts != null) {
                                     for (AiServiceClient.ConceptData cd : analysis.extracted_concepts) {
                                         chunkRepository.linkDynamicConcept(chunk.getId(), cd.name, cd.embedding);
                                     }
