@@ -16,6 +16,8 @@ public class Chunk {
     private Integer pageNumber;
     private Integer tokenCount;
     private String createdAt;
+    
+    private java.util.List<Double> embedding;
 
     @Relationship(type = "MENTIONS", direction = Relationship.Direction.OUTGOING)
     private Set<Concept> concepts = new HashSet<>();
@@ -38,6 +40,8 @@ public class Chunk {
     public void setTokenCount(Integer tokenCount) { this.tokenCount = tokenCount; }
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
+    public java.util.List<Double> getEmbedding() { return embedding; }
+    public void setEmbedding(java.util.List<Double> embedding) { this.embedding = embedding; }
     public Set<Concept> getConcepts() { return concepts; }
     public void setConcepts(Set<Concept> concepts) { this.concepts = concepts; }
 }

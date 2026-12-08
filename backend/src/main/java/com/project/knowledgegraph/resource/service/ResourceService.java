@@ -12,6 +12,6 @@ public class ResourceService {
     public List<Resource> findAll() { return repository.findAll(); }
     public Optional<Resource> findById(String id) { return repository.findById(id); }
     public Resource save(Resource resource) { return repository.save(resource); }
-    public void deleteById(String id) { repository.deleteById(id); }
+    public void deleteById(String id) { repository.deleteResourceWithCascade(id); }
     public List<Resource> findByConceptId(String conceptId) { return repository.findByConceptId(conceptId); }
 }

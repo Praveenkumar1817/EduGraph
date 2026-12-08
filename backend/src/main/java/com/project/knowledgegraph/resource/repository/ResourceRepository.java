@@ -9,4 +9,10 @@ import java.util.List;
 public interface ResourceRepository extends Neo4jRepository<Resource, String> {
     @Query("MATCH (r:Resource)-[:COVERS]->(c:Concept) WHERE c.id = $id RETURN r")
     List<Resource> findByConceptId(String id);
+
+    @Query("MATCH (r:Resource {id: $id}) " +
+           "OPTIONAL MATCH (s:Section {resourceId: $id}) " +
+           "OPTIONAL MATCH (c:Chunk {resourceId: $id}) " +
+           "DETACH DELETE r, s, c")
+    void deleteResourceWithCascade(String id);
 }

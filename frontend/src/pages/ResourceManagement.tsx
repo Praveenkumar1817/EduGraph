@@ -20,6 +20,17 @@ export default function ResourceManagement() {
     fetchResources();
   }, []);
 
+  
+  const handleDelete = async (id: string) => {
+    if (!window.confirm('Are you sure you want to delete this resource and all its sections and chunks?')) return;
+    try {
+      await axios.delete(`/api/resources/${id}`);
+      setResources(resources.filter(r => r.id !== id));
+    } catch (e) {
+      alert('Failed to delete resource');
+    }
+  };
+
   const fetchResources = async () => {
     try {
       const res = await axios.get('/api/resources');
@@ -113,7 +124,7 @@ export default function ResourceManagement() {
               <div key={r.id} className="group relative bg-slate-900/50 backdrop-blur-sm border border-slate-800 rounded-2xl p-6 flex flex-col hover:bg-slate-800/80 hover:border-slate-700 transition-all duration-300 hover:shadow-xl hover:shadow-indigo-500/5">
                 <div className="absolute top-4 right-4 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button className="p-1.5 bg-slate-800 rounded-md text-slate-400 hover:text-white hover:bg-slate-700 transition-colors"><Edit className="w-3.5 h-3.5" /></button>
-                  <button className="p-1.5 bg-slate-800 rounded-md text-slate-400 hover:text-rose-400 hover:bg-slate-700 transition-colors"><Trash className="w-3.5 h-3.5" /></button>
+                  <button onClick={(e) => { e.preventDefault(); handleDelete(r.id); }} className="p-1.5 bg-slate-800 rounded-md text-slate-400 hover:text-rose-400 hover:bg-slate-700 transition-colors"><Trash className="w-3.5 h-3.5" /></button>
                 </div>
                 
                 <div className="flex items-center gap-3 mb-4">

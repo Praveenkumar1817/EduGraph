@@ -26,6 +26,7 @@ public class PdfProcessingService {
     @Autowired private ResourceRepository resourceRepository;
     @Autowired private SectionRepository sectionRepository;
     @Autowired private ChunkRepository chunkRepository;
+    @Autowired private AiServiceClient aiServiceClient;
 
     private static final String UPLOAD_DIR = "uploads/";
 
@@ -47,7 +48,7 @@ public class PdfProcessingService {
         resource.setTitle(title != null && !title.isEmpty() ? title : file.getOriginalFilename());
         resource.setDescription(description);
         resource.setResourceType(ResourceType.PDF);
-        resource.setUrl(filePath.toString());
+        resource.setUrl("/api/files/" + fileName);
         resource.setSource("User Upload");
         resource.setDifficulty(difficulty != null ? difficulty : "Intermediate");
         resource.setPublicationDate(LocalDate.now().toString());
@@ -101,7 +102,26 @@ public class PdfProcessingService {
                             chunk.setContent(content);
                             chunk.setPageNumber(page);
                             chunk.setChunkIndex(chunkGlobalIndex++);
+                            
+                            // Generate Embedding & Extract Concepts using AI Service
+                            AiServiceClient.AiAnalysisResponse analysis = aiServiceClient.analyzeText(content);
+                            if (analysis != null && analysis.chunk_embedding != null) {
+                                chunk.setEmbedding(analysis.chunk_embedding);
+                            }
+                            
                             chunkRepository.save(chunk);
+                            
+                            // Map to Existing Concepts (strict matching) & Dynamic Concepts
+                            if (analysis != null) {
+                                if (analysis.chunk_embedding != null) {
+                                    chunkRepository.linkChunkToConcepts(chunk.getId(), analysis.chunk_embedding);
+                                }
+                                if (analysis.extracted_concepts != null) {
+                                    for (AiServiceClient.ConceptData cd : analysis.extracted_concepts) {
+                                        chunkRepository.linkDynamicConcept(chunk.getId(), cd.name, cd.embedding);
+                                    }
+                                }
+                            }
                         }
                         
                         // Overlap of 50 words
