@@ -1,11 +1,16 @@
-from pydantic_settings import BaseSettings
+import os
+from dotenv import load_dotenv
 
-class Settings(BaseSettings):
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-    embedding_dimension: int = 384
-    port: int = 8000
+load_dotenv()
 
-    class Config:
-        env_file = ".env"
+EMBEDDING_MODEL = os.getenv(
+    "EMBEDDING_MODEL",
+    "sentence-transformers/all-MiniLM-L6-v2"
+)
 
-settings = Settings()
+EMBEDDING_DIMENSION = int(
+    os.getenv("EMBEDDING_DIMENSION", "384")
+)
+
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", "8000"))
