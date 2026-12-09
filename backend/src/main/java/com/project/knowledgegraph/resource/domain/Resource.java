@@ -17,6 +17,7 @@ public class Resource {
     private String source;
     private String author;
     private String difficulty;
+    private String topic;
     private String publicationDate;
     private String createdAt;
     private String updatedAt;
@@ -46,6 +47,8 @@ public class Resource {
     public void setAuthor(String author) { this.author = author; }
     public String getDifficulty() { return difficulty; }
     public void setDifficulty(String difficulty) { this.difficulty = difficulty; }
+    public String getTopic() { return topic; }
+    public void setTopic(String topic) { this.topic = topic; }
     public String getPublicationDate() { return publicationDate; }
     public void setPublicationDate(String publicationDate) { this.publicationDate = publicationDate; }
     public String getCreatedAt() { return createdAt; }

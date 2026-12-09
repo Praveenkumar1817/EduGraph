@@ -66,22 +66,50 @@ public class ResourceController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "description", required = false) String description,
-            @RequestParam(value = "difficulty", required = false) String difficulty) {
+            @RequestParam(value = "difficulty", required = false) String difficulty,
+            @RequestParam(value = "topic", required = false) String topic) {
         
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body("Please select a file to upload.");
         }
         
-        if (!file.getContentType().equals(MediaType.APPLICATION_PDF_VALUE) && !file.getOriginalFilename().toLowerCase().endsWith(".pdf")) {
-            return ResponseEntity.badRequest().body("Only PDF files are supported currently.");
+        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
+        boolean supported = originalName.endsWith(".pdf")
+                || originalName.endsWith(".txt")
+                || originalName.endsWith(".md")
+                || originalName.endsWith(".docx")
+                || originalName.endsWith(".pptx");
+        if (!supported) {
+            return ResponseEntity.badRequest().body("Supported formats: PDF, TXT, MD, DOCX, PPTX.");
         }
         
         try {
-            Resource resource = pdfProcessingService.processPdf(file, title, description, difficulty);
+            Resource resource = pdfProcessingService.processPdf(file, title, description, difficulty, topic);
             return ResponseEntity.ok(resource);
         } catch (IOException e) {
             e.printStackTrace();
-            return ResponseEntity.internalServerError().body("Failed to process PDF: " + e.getMessage());
+            return ResponseEntity.internalServerError().body("Failed to process file: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/import-url")
+    public ResponseEntity<?> importUrl(@RequestBody Map<String, String> payload) {
+        String url = payload.get("url");
+        if (url == null || url.trim().isEmpty()) {
+            return ResponseEntity.badRequest().body("Please provide a valid URL.");
+        }
+        try {
+            Resource resource = pdfProcessingService.processUrl(
+                    url.trim(),
+                    payload.get("title"),
+                    payload.get("description"),
+                    payload.get("difficulty"),
+                    payload.get("topic")
+            );
+            return ResponseEntity.ok(resource);
+        } catch (IOException e) {
+            e.printStackTrace();
+            return ResponseEntity.internalServerError().body("Failed to import URL: " + e.getMessage());
         }
     }
     

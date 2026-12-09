@@ -15,4 +15,15 @@ public interface ResourceRepository extends Neo4jRepository<Resource, String> {
            "OPTIONAL MATCH (c:Chunk {resourceId: $id}) " +
            "DETACH DELETE r, s, c")
     void deleteResourceWithCascade(String id);
+
+    @Query("MATCH (r:Resource {id: $resourceId})-[:COVERS]->(c:Concept) " +
+           "WHERE c.domain IS NOT NULL AND c.domain <> 'Suggested' " +
+           "WITH c.domain AS domain, count(*) AS cnt " +
+           "ORDER BY cnt DESC LIMIT 1 " +
+           "RETURN domain")
+    String findDominantDomainForResource(String resourceId);
+
+    @Query("MATCH (r:Resource {id: $resourceId}) " +
+           "SET r.topic = $topic, r.url = $url")
+    void updateResourceTopicAndUrl(String resourceId, String topic, String url);
 }
