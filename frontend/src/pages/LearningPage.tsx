@@ -10,7 +10,9 @@ import {
   BookOpen,
   ArrowRight,
   Route,
-  FileText
+  FileText,
+  Download,
+  Printer
 } from 'lucide-react';
 
 export default function LearningPage() {
@@ -75,6 +77,42 @@ export default function LearningPage() {
     } finally {
       setSearching(false);
     }
+  };
+
+  const handleExportPathMarkdown = () => {
+    if (!pathData || !pathData.steps) return;
+    const targetName = pathData.steps[pathData.steps.length - 1]?.name || 'Learning Path';
+    const lines: string[] = [
+      `# Revision Cheat-Sheet: ${targetName}`,
+      '',
+      `- **Total Steps:** ${pathData.totalSteps}`,
+      `- **Covered:** ${pathData.coveredSteps}`,
+      `- **Missing Material:** ${pathData.missingSteps}`,
+      ''
+    ];
+    pathData.steps.forEach((step: any, idx: number) => {
+      const covered = step.resources && step.resources.length > 0;
+      lines.push(`## ${idx + 1}. ${step.name} (${step.domain || 'General'} • ${step.difficulty || 'Intermediate'})`);
+      lines.push(`**Status:** ${covered ? 'Covered' : 'Missing Material'}`);
+      if (step.description) lines.push('', step.description);
+      if (covered) {
+        lines.push('', `**Sources:** ${step.resources.map((r: any) => r.title).join(', ')}`);
+      }
+      if (step.sampleChunks?.length > 0) {
+        lines.push('', '**Key Excerpts:**');
+        step.sampleChunks.forEach((sc: any) => {
+          lines.push(`- *${sc.resourceTitle} (p.${sc.pageNumber}):* ${sc.snippet}...`);
+        });
+      }
+      lines.push('');
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${targetName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-cheat-sheet.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -189,16 +227,32 @@ export default function LearningPage() {
             </div>
 
             {pathData && (
-              <div className="flex gap-3 mb-5 text-xs">
-                <span className="px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
-                  Total Steps: <strong>{pathData.totalSteps}</strong>
-                </span>
-                <span className="px-3 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                  Covered: <strong>{pathData.coveredSteps}</strong>
-                </span>
-                <span className="px-3 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400">
-                  Missing Material: <strong>{pathData.missingSteps}</strong>
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-5 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  <span className="px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
+                    Total Steps: <strong>{pathData.totalSteps}</strong>
+                  </span>
+                  <span className="px-3 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                    Covered: <strong>{pathData.coveredSteps}</strong>
+                  </span>
+                  <span className="px-3 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400">
+                    Missing Material: <strong>{pathData.missingSteps}</strong>
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleExportPathMarkdown}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 font-semibold transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Export .md
+                  </button>
+                  <button
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold transition-colors"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print
+                  </button>
+                </div>
               </div>
             )}
 

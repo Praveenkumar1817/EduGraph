@@ -35,4 +35,12 @@ public class LearningController {
         }
         return ResponseEntity.ok(learningService.hybridSearch(query.trim()));
     }
+
+    @GetMapping("/cheat-sheet")
+    public ResponseEntity<Map<String, Object>> getCheatSheet(@RequestParam("topic") String topic) {
+        if (topic == null || topic.trim().isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(learningService.getTopicCheatSheet(topic.trim()));
+    }
 }

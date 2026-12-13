@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
-import { Search, Plus, Filter, Edit, Trash, FileText, Video, Book, FileCode, Library, ChevronRight, X, UploadCloud, Folder, Globe } from 'lucide-react';
+import { Search, Plus, Filter, Edit, Trash, FileText, Video, Book, FileCode, Library, ChevronRight, X, UploadCloud, Folder, Globe, Download } from 'lucide-react';
 
 export default function ResourceManagement() {
   const [resources, setResources] = useState<any[]>([]);
@@ -45,6 +45,49 @@ export default function ResourceManagement() {
       setResources(resources.map(r => (r.id === id ? res.data : r)));
     } catch (e) {
       alert('Failed to move topic folder');
+    }
+  };
+
+  const handleExportTopicCheatSheet = async (topic: string) => {
+    try {
+      const res = await axios.get('/api/learning/cheat-sheet', { params: { topic } });
+      const d = res.data;
+      const lines: string[] = [
+        `# ${d.topic} — Revision Cheat-Sheet`,
+        '',
+        '## Included Resources',
+        ...(d.resources || []).map((r: any) => `- **${r.title}** (${r.type})`),
+        ''
+      ];
+      if (d.warnings?.length > 0) {
+        lines.push('## Flagged Conflicts / Deviations');
+        d.warnings.forEach((w: any) => {
+          lines.push(`- **${w.conceptName}:** ${w.sourceA} vs. ${w.sourceB} (similarity ${w.similarity})`);
+        });
+        lines.push('');
+      }
+      lines.push('## Covered Concepts');
+      (d.concepts || []).forEach((c: any) => {
+        lines.push(`### ${c.name} (${c.domain} • ${c.difficulty})`);
+        if (c.description) lines.push('', c.description);
+        if (c.excerpts?.length > 0) {
+          lines.push('', '**Key Excerpts:**');
+          c.excerpts.forEach((ex: any) => {
+            lines.push(`- *${ex.resourceTitle} (p.${ex.pageNumber}):* ${ex.excerpt}...`);
+          });
+        }
+        lines.push('');
+      });
+      const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${topic.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-revision-guide.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error(err);
+      alert('Failed to export topic cheat-sheet.');
     }
   };
 
@@ -201,6 +244,14 @@ export default function ResourceManagement() {
                   {t} ({resources.filter(r => (r.topic || 'General') === t).length})
                 </button>
               ))}
+              {selectedTopic !== 'ALL' && (
+                <button
+                  onClick={() => handleExportTopicCheatSheet(selectedTopic)}
+                  className="ml-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 transition-all"
+                >
+                  <Download className="w-3.5 h-3.5" /> Export {selectedTopic} Cheat-Sheet (.md)
+                </button>
+              )}
             </div>
           );
         })()}

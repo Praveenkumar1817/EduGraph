@@ -161,4 +161,72 @@ public class LearningService {
         response.put("relatedConcepts", relatedConcepts);
         return response;
     }
+
+    public Map<String, Object> getTopicCheatSheet(String topic) {
+        List<Map<String, Object>> resources = new ArrayList<>(
+                neo4jClient.query("""
+                        MATCH (r:Resource)
+                        WHERE coalesce(r.topic, 'General') = $topic
+                        RETURN r.id AS id, r.title AS title, r.resourceType AS type, r.url AS url
+                        ORDER BY r.title ASC
+                        """)
+                        .bind(topic).to("topic")
+                        .fetch()
+                        .all()
+        );
+
+        List<Map<String, Object>> concepts = new ArrayList<>(
+                neo4jClient.query("""
+                        MATCH (r:Resource)-[:COVERS]->(c:Concept)
+                        WHERE coalesce(r.topic, 'General') = $topic
+                        WITH DISTINCT c
+                        OPTIONAL MATCH (ch:Chunk)-[:MENTIONS]->(c)
+                        OPTIONAL MATCH (res:Resource {id: ch.resourceId})
+                        WHERE res IS NULL OR coalesce(res.topic, 'General') = $topic
+                        WITH c,
+                             collect(DISTINCT CASE WHEN ch IS NOT NULL AND res IS NOT NULL THEN {
+                                 resourceTitle: res.title,
+                                 pageNumber: ch.pageNumber,
+                                 excerpt: left(ch.content, 260)
+                             } END)[0..2] AS excerpts
+                        RETURN c.id AS id,
+                               c.name AS name,
+                               coalesce(c.domain, 'General') AS domain,
+                               coalesce(c.difficulty, 'Intermediate') AS difficulty,
+                               coalesce(c.description, '') AS description,
+                               [e IN excerpts WHERE e IS NOT NULL] AS excerpts
+                        ORDER BY c.name ASC
+                        """)
+                        .bind(topic).to("topic")
+                        .fetch()
+                        .all()
+        );
+
+        List<Map<String, Object>> warnings = new ArrayList<>(
+                neo4jClient.query("""
+                        MATCH (ch1:Chunk)-[:MENTIONS]->(c:Concept)<-[:MENTIONS]-(ch2:Chunk)
+                        WHERE ch1.resourceId < ch2.resourceId
+                          AND ch1.embedding IS NOT NULL AND ch2.embedding IS NOT NULL
+                        WITH c, ch1, ch2, vector.similarity.cosine(ch1.embedding, ch2.embedding) AS sim
+                        WHERE sim < 0.55
+                        MATCH (r1:Resource {id: ch1.resourceId}), (r2:Resource {id: ch2.resourceId})
+                        WHERE coalesce(r1.topic, 'General') = $topic OR coalesce(r2.topic, 'General') = $topic
+                        RETURN c.name AS conceptName,
+                               r1.title AS sourceA,
+                               r2.title AS sourceB,
+                               round(sim * 1000.0) / 1000.0 AS similarity
+                        LIMIT 10
+                        """)
+                        .bind(topic).to("topic")
+                        .fetch()
+                        .all()
+        );
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("topic", topic);
+        out.put("resources", resources);
+        out.put("concepts", concepts);
+        out.put("warnings", warnings);
+        return out;
+    }
 }
