@@ -1,8 +1,10 @@
 import logging
+import math
+import re
 from typing import List
 
 from keybert import KeyBERT
-from sentence_transformers import SentenceTransformer
+from sentence_transformers import SentenceTransformer, CrossEncoder
 
 from app.config import EMBEDDING_MODEL, EMBEDDING_DIMENSION
 
@@ -18,6 +20,7 @@ class EmbeddingService:
     def __init__(self):
         self.model = None
         self.kw_model = None
+        self.nli_model = None
         self.load_model()
 
     def load_model(self):
@@ -178,6 +181,110 @@ class EmbeddingService:
                 if len(filtered) >= top_n:
                     break
         return filtered
+
+    def classify_nli(self, text_a: str, text_b: str) -> dict:
+        """Classify pair of claims as CONTRADICTION, ENTAILMENT, or NEUTRAL using local CrossEncoder."""
+        if not text_a or not text_a.strip() or not text_b or not text_b.strip():
+            raise ValueError("Both text_a and text_b must be non-empty")
+
+        if self.nli_model is None:
+            logger.info("Lazy-loading local NLI model: cross-encoder/nli-deberta-v3-xsmall")
+            self.nli_model = CrossEncoder("cross-encoder/nli-deberta-v3-xsmall")
+
+        raw_scores = self.nli_model.predict([(text_a[:512], text_b[:512])])[0]
+        # Softmax over [contradiction, entailment, neutral]
+        import math
+        exps = [math.exp(float(s)) for s in raw_scores]
+        total = sum(exps)
+        probs = [e / total for e in exps]
+        labels = ["CONTRADICTION", "ENTAILMENT", "NEUTRAL"]
+        best_idx = max(range(len(probs)), key=lambda i: probs[i])
+        return {
+            "label": labels[best_idx],
+            "confidence": round(probs[best_idx], 4),
+            "scores": {
+                "CONTRADICTION": round(probs[0], 4),
+                "ENTAILMENT": round(probs[1], 4),
+                "NEUTRAL": round(probs[2], 4),
+            }
+        }
+
+    def _split_into_structural_units(self, text: str, max_words: int) -> List[str]:
+        """Split text by paragraphs first, then sentence boundaries for oversized blocks."""
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text.strip()) if p.strip()]
+        units: List[str] = []
+        for para in paragraphs:
+            words = para.split()
+            if len(words) <= max_words:
+                units.append(para)
+                continue
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", para) if s.strip()]
+            buf: List[str] = []
+            buf_words = 0
+            for sent in sentences:
+                sw = len(sent.split())
+                if sw > max_words:
+                    if buf:
+                        units.append(" ".join(buf))
+                        buf, buf_words = [], 0
+                    raw = sent.split()
+                    for i in range(0, len(raw), max_words):
+                        units.append(" ".join(raw[i:i + max_words]))
+                elif buf_words + sw > max_words and buf:
+                    units.append(" ".join(buf))
+                    buf, buf_words = [sent], sw
+                else:
+                    buf.append(sent)
+                    buf_words += sw
+            if buf:
+                units.append(" ".join(buf))
+        return units
+
+    @staticmethod
+    def _cosine(a: List[float], b: List[float]) -> float:
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a))
+        nb = math.sqrt(sum(y * y for y in b))
+        if na == 0.0 or nb == 0.0:
+            return 0.0
+        return dot / (na * nb)
+
+    def semantic_chunk(
+        self,
+        text: str,
+        min_words: int = 60,
+        max_words: int = 280,
+        similarity_threshold: float = 0.45
+    ) -> List[str]:
+        """Hybrid structure + semantic chunking that breaks on topic shifts."""
+        if not text or not text.strip():
+            return []
+
+        units = self._split_into_structural_units(text, max_words)
+        if len(units) <= 1:
+            return units
+
+        embeddings = self.generate_embeddings(units)
+        chunks: List[str] = []
+        cur_units: List[str] = [units[0]]
+        cur_words = len(units[0].split())
+        prev_emb = embeddings[0]
+
+        for unit, emb in zip(units[1:], embeddings[1:]):
+            uw = len(unit.split())
+            sim = self._cosine(prev_emb, emb)
+            if (cur_words + uw <= max_words) and (cur_words < min_words or sim >= similarity_threshold):
+                cur_units.append(unit)
+                cur_words += uw
+            else:
+                chunks.append("\n\n".join(cur_units))
+                cur_units = [unit]
+                cur_words = uw
+            prev_emb = emb
+
+        if cur_units:
+            chunks.append("\n\n".join(cur_units))
+        return chunks
 
 
 embedding_service = EmbeddingService()

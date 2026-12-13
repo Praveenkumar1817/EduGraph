@@ -45,6 +45,28 @@ class AnalysisResponse(BaseModel):
     extracted_concepts: List[ConceptData]
 
 
+class NliRequest(BaseModel):
+    text_a: str = Field(..., min_length=1)
+    text_b: str = Field(..., min_length=1)
+
+
+class NliResponse(BaseModel):
+    label: str
+    confidence: float
+    scores: dict
+
+
+class SemanticChunkRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    min_words: int = 60
+    max_words: int = 280
+    similarity_threshold: float = 0.45
+
+
+class SemanticChunkResponse(BaseModel):
+    chunks: List[str]
+
+
 @router.post(
     "/generate",
     response_model=EmbeddingResponse
@@ -174,3 +196,39 @@ def analyze(request: EmbeddingRequest):
             status_code=500,
             detail="Failed to analyze text"
         )
+
+
+@router.post(
+    "/nli",
+    response_model=NliResponse
+)
+def classify_nli(request: NliRequest):
+    try:
+        return embedding_service.classify_nli(request.text_a, request.text_b)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("NLI classification failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to classify NLI")
+
+
+@router.post(
+    "/chunk",
+    response_model=SemanticChunkResponse
+)
+def semantic_chunk(request: SemanticChunkRequest):
+    if not request.text.strip():
+        raise HTTPException(status_code=400, detail="Text must not be empty")
+    try:
+        chunks = embedding_service.semantic_chunk(
+            request.text,
+            min_words=request.min_words,
+            max_words=request.max_words,
+            similarity_threshold=request.similarity_threshold
+        )
+        return SemanticChunkResponse(chunks=chunks)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("Semantic chunking failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to chunk text")

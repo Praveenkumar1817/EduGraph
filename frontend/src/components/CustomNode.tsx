@@ -18,12 +18,36 @@ export default function CustomNode({ data }: any) {
     }
   };
 
-  const borderClass = isResource 
-    ? "border-emerald-500/50 shadow-emerald-500/20" 
-    : "border-indigo-500/50 shadow-indigo-500/20";
+  const getBorderClass = () => {
+    if (isResource) return "border-emerald-500/50 shadow-emerald-500/20";
+    switch (data.confidenceLevel) {
+      case 'HIGH': return "border-emerald-500/75 shadow-emerald-500/20";
+      case 'CONTESTED': return "border-rose-500/80 shadow-rose-500/25";
+      case 'SINGLE_SOURCE': return "border-amber-500/65 shadow-amber-500/15";
+      case 'ORPHAN': return "border-slate-700 shadow-slate-900/40 opacity-80";
+      default: return "border-indigo-500/50 shadow-indigo-500/20";
+    }
+  };
+
+  const getConfidenceDot = () => {
+    if (isResource || !data.confidenceLevel) return null;
+    const colorMap: Record<string, string> = {
+      HIGH: 'bg-emerald-400',
+      CONTESTED: 'bg-rose-400',
+      SINGLE_SOURCE: 'bg-amber-400',
+      ORPHAN: 'bg-slate-500'
+    };
+    return (
+      <span
+        title={`Confidence: ${data.confidenceLevel}`}
+        className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${colorMap[data.confidenceLevel] || 'bg-slate-500'}`}
+      />
+    );
+  };
 
   return (
-    <div className={`px-4 py-3 shadow-lg rounded-xl bg-slate-900 border-2 ${borderClass} min-w-[160px] relative transition-transform hover:scale-105`}>
+    <div className={`px-4 py-3 shadow-lg rounded-xl bg-slate-900 border-2 ${getBorderClass()} min-w-[160px] relative transition-transform hover:scale-105`}>
+      {getConfidenceDot()}
       <Handle type="target" position={Position.Top} className="w-3 h-3 bg-slate-400 border-2 border-slate-900" />
       
       <div className="flex items-center gap-3">

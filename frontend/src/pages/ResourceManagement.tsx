@@ -9,6 +9,7 @@ export default function ResourceManagement() {
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadMode, setUploadMode] = useState<'file' | 'url'>('file');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ stage: string; processed: number; total: number } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState('ALL');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -33,6 +34,17 @@ export default function ResourceManagement() {
       setResources(resources.filter(r => r.id !== id));
     } catch (e) {
       alert('Failed to delete resource');
+    }
+  };
+
+  const handleMoveTopic = async (id: string, currentTopic: string) => {
+    const nextTopic = window.prompt('Move resource to topic folder:', currentTopic || 'General');
+    if (!nextTopic || !nextTopic.trim() || nextTopic.trim() === currentTopic) return;
+    try {
+      const res = await axios.patch(`/api/resources/${id}/topic`, { topic: nextTopic.trim() });
+      setResources(resources.map(r => (r.id === id ? res.data : r)));
+    } catch (e) {
+      alert('Failed to move topic folder');
     }
   };
 
@@ -76,15 +88,42 @@ export default function ResourceManagement() {
             formData.append('description', uploadForm.description);
             formData.append('difficulty', uploadForm.difficulty);
             formData.append('topic', uploadForm.topic);
-            await axios.post('/api/resources/upload', formData, {
+            const startRes = await axios.post('/api/resources/upload-async', formData, {
                 headers: { 'Content-Type': 'multipart/form-data' }
+            });
+            const jobId = startRes.data.jobId;
+            setUploadProgress({ stage: 'Starting...', processed: 0, total: 1 });
+            await new Promise<void>((resolve, reject) => {
+                const timer = setInterval(async () => {
+                    try {
+                        const st = await axios.get(`/api/resources/upload-status/${jobId}`);
+                        const d = st.data;
+                        setUploadProgress({
+                            stage: d.stage || 'Processing...',
+                            processed: d.processedChunks || 0,
+                            total: d.totalChunks || 0
+                        });
+                        if (d.status === 'COMPLETED') {
+                            clearInterval(timer);
+                            resolve();
+                        } else if (d.status === 'FAILED') {
+                            clearInterval(timer);
+                            reject(new Error(d.error || 'Upload failed'));
+                        }
+                    } catch (err) {
+                        clearInterval(timer);
+                        reject(err);
+                    }
+                }, 800);
             });
         }
         setShowUploadModal(false);
+        setUploadProgress(null);
         setUploadForm({ url: '', title: '', description: '', difficulty: 'Intermediate', topic: 'AUTO' });
         fetchResources(); // Refresh list
     } catch (err) {
         console.error(err);
+        setUploadProgress(null);
         alert(uploadMode === 'url' ? "Failed to import website URL." : "Failed to upload file.");
     } finally {
         setUploading(false);
@@ -197,9 +236,13 @@ export default function ResourceManagement() {
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500 bg-slate-950 px-2 py-1 rounded-md border border-slate-800/60">
                     {r.resourceType}
                   </span>
-                  <span className="flex items-center gap-1 text-xs font-semibold text-indigo-400 bg-indigo-500/10 px-2 py-1 rounded-md border border-indigo-500/20">
+                  <button
+                    onClick={(e) => { e.preventDefault(); handleMoveTopic(r.id, r.topic || 'General'); }}
+                    title="Move to another topic folder"
+                    className="flex items-center gap-1 text-xs font-semibold text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded-md border border-indigo-500/20 transition-colors"
+                  >
                     <Folder className="w-3 h-3" /> {r.topic || 'General'}
-                  </span>
+                  </button>
                 </div>
 
                 <Link to={/resources/ + r.id} className="text-lg font-bold text-slate-100 mb-2 leading-tight group-hover:text-indigo-400 transition-colors line-clamp-2">
@@ -299,21 +342,25 @@ export default function ResourceManagement() {
                     />
                 </div>
                 <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Topic Folder</label>
-                    <select 
+                    <label className="block text-sm font-medium text-slate-400 mb-1">Topic Folder (leave as AUTO or type any topic)</label>
+                    <input
+                        type="text"
+                        list="topic-suggestions"
                         value={uploadForm.topic}
                         onChange={(e) => setUploadForm({...uploadForm, topic: e.target.value})}
+                        placeholder="AUTO (or type e.g. Databases, OS, AI)"
                         className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-                    >
-                        <option value="AUTO">Auto-Detect from Content</option>
-                        <option value="Databases">Databases</option>
-                        <option value="Operating Systems">Operating Systems</option>
-                        <option value="Computer Networks">Computer Networks</option>
-                        <option value="Data Structures">Data Structures</option>
-                        <option value="Algorithms">Algorithms</option>
-                        <option value="Cybersecurity">Cybersecurity</option>
-                        <option value="General">General</option>
-                    </select>
+                    />
+                    <datalist id="topic-suggestions">
+                        <option value="AUTO" />
+                        <option value="Databases" />
+                        <option value="Operating Systems" />
+                        <option value="Computer Networks" />
+                        <option value="Data Structures" />
+                        <option value="Algorithms" />
+                        <option value="Cybersecurity" />
+                        <option value="General" />
+                    </datalist>
                 </div>
                 <div>
                     <label className="block text-sm font-medium text-slate-400 mb-1">Difficulty</label>
@@ -328,6 +375,24 @@ export default function ResourceManagement() {
                         <option value="Expert">Expert</option>
                     </select>
                 </div>
+                {uploading && uploadProgress && (
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                        <div className="flex justify-between text-xs text-slate-300">
+                            <span>{uploadProgress.stage}</span>
+                            {uploadProgress.total > 0 && (
+                                <span>{uploadProgress.processed} / {uploadProgress.total}</span>
+                            )}
+                        </div>
+                        <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                            <div
+                                className="h-full bg-indigo-500 transition-all duration-300"
+                                style={{
+                                    width: `${uploadProgress.total > 0 ? Math.min(100, Math.round((uploadProgress.processed / uploadProgress.total) * 100)) : 25}%`
+                                }}
+                            />
+                        </div>
+                    </div>
+                )}
                 <div className="pt-4 flex justify-end gap-3">
                     <button type="button" onClick={() => setShowUploadModal(false)} className="px-5 py-2.5 rounded-xl font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
                         Cancel

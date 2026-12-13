@@ -3,6 +3,7 @@ package com.project.knowledgegraph.resource.controller;
 import com.project.knowledgegraph.resource.domain.Resource;
 import com.project.knowledgegraph.resource.service.ResourceService;
 import com.project.knowledgegraph.resource.service.PdfProcessingService;
+import com.project.knowledgegraph.resource.service.UploadJobService;
 import com.project.knowledgegraph.section.domain.Section;
 import com.project.knowledgegraph.section.service.SectionService;
 import com.project.knowledgegraph.chunk.domain.Chunk;
@@ -21,12 +22,14 @@ public class ResourceController {
     private final SectionService sectionService;
     private final ChunkService chunkService;
     private final PdfProcessingService pdfProcessingService;
+    private final UploadJobService uploadJobService;
     
-    public ResourceController(ResourceService service, SectionService sectionService, ChunkService chunkService, PdfProcessingService pdfProcessingService) { 
+    public ResourceController(ResourceService service, SectionService sectionService, ChunkService chunkService, PdfProcessingService pdfProcessingService, UploadJobService uploadJobService) { 
         this.service = service; 
         this.sectionService = sectionService;
         this.chunkService = chunkService;
         this.pdfProcessingService = pdfProcessingService;
+        this.uploadJobService = uploadJobService;
     }
     
     @GetMapping
@@ -92,6 +95,60 @@ public class ResourceController {
         }
     }
 
+    @PostMapping(value = "/upload-async", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadAsync(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "title", required = false) String title,
+            @RequestParam(value = "description", required = false) String description,
+            @RequestParam(value = "difficulty", required = false) String difficulty,
+            @RequestParam(value = "topic", required = false) String topic) {
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest().body("Please select a file to upload.");
+        }
+        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
+        boolean supported = originalName.endsWith(".pdf")
+                || originalName.endsWith(".txt")
+                || originalName.endsWith(".md")
+                || originalName.endsWith(".docx")
+                || originalName.endsWith(".pptx");
+        if (!supported) {
+            return ResponseEntity.badRequest().body("Supported formats: PDF, TXT, MD, DOCX, PPTX.");
+        }
+
+        try {
+            java.nio.file.Path uploadPath = java.nio.file.Paths.get(System.getProperty("user.dir"), "uploads/").toAbsolutePath().normalize();
+            if (!java.nio.file.Files.exists(uploadPath)) {
+                java.nio.file.Files.createDirectories(uploadPath);
+            }
+            String origFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "upload.pdf";
+            String fileName = UUID.randomUUID() + "_" + origFilename;
+            java.nio.file.Path savedPath = uploadPath.resolve(fileName);
+            file.transferTo(savedPath.toFile());
+
+            String jobId = UUID.randomUUID().toString().substring(0, 8);
+            uploadJobService.createJob(jobId);
+
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    pdfProcessingService.processSavedFile(savedPath, origFilename, fileName, title, description, difficulty, topic, jobId);
+                } catch (Exception ex) {
+                    uploadJobService.fail(jobId, ex.getMessage());
+                }
+            });
+
+            return ResponseEntity.accepted().body(Map.of("jobId", jobId));
+        } catch (IOException e) {
+            return ResponseEntity.internalServerError().body("Failed to start upload: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/upload-status/{jobId}")
+    public ResponseEntity<?> getUploadStatus(@PathVariable String jobId) {
+        UploadJobService.UploadJobStatus status = uploadJobService.getJob(jobId);
+        if (status == null) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(status);
+    }
+
     @PostMapping("/import-url")
     public ResponseEntity<?> importUrl(@RequestBody Map<String, String> payload) {
         String url = payload.get("url");
@@ -133,5 +190,16 @@ public class ResourceController {
         if (!service.findById(id).isPresent()) return ResponseEntity.notFound().build();
         service.deleteById(id);
         return ResponseEntity.ok().build();
+    }
+
+    @PatchMapping("/{id}/topic")
+    public ResponseEntity<Resource> moveTopic(@PathVariable String id, @RequestBody Map<String, String> payload) {
+        String topic = payload.get("topic");
+        if (topic == null || topic.trim().isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+        return service.moveTopic(id, topic)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
     }
 }

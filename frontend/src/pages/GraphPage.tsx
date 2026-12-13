@@ -70,8 +70,16 @@ export default function GraphPage() {
   const fetchConcepts = async () => {
     try {
       setLoading(true);
-      const res = await axios.get('/api/concepts');
+      const [res, analysisRes] = await Promise.all([
+        axios.get('/api/concepts'),
+        axios.get('/api/analysis/overview').catch(() => ({ data: { concepts: [] } }))
+      ]);
       let data = res.data;
+
+      const confidenceMap: Record<string, string> = {};
+      (analysisRes.data?.concepts || []).forEach((ac: any) => {
+        confidenceMap[ac.id] = ac.confidenceLevel;
+      });
 
       if (filterDomain !== 'All') {
         data = data.filter((c: any) => c.domain === filterDomain);
@@ -86,7 +94,7 @@ export default function GraphPage() {
       const initialNodes = data.map((c: any) => ({
         id: c.id,
         type: 'custom',
-        data: { label: c.name, domain: c.domain, type: 'Concept' },
+        data: { label: c.name, domain: c.domain, type: 'Concept', confidenceLevel: confidenceMap[c.id] || 'ORPHAN' },
         position: { x: 0, y: 0 },
       }));
 
@@ -186,6 +194,13 @@ export default function GraphPage() {
               ))}
             </div>
           </div>
+        </Panel>
+
+        <Panel position="bottom-left" className="m-4 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-xl px-4 py-2.5 flex flex-wrap gap-4 text-xs text-slate-300 shadow-lg">
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> High Confidence</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span> Single Source</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-rose-400"></span> Contested</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-slate-500"></span> Uncovered Gap</span>
         </Panel>
 
         {selectedConcept && (

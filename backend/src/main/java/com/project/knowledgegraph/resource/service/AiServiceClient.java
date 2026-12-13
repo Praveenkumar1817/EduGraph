@@ -13,6 +13,9 @@ import java.util.Map;
 public class AiServiceClient {
 
     private final String AI_SERVICE_URL = "http://localhost:8000/api/embeddings/analyze";
+    private final String AI_EMBED_URL = "http://localhost:8000/api/embeddings/generate";
+    private final String AI_NLI_URL = "http://localhost:8000/api/embeddings/nli";
+    private final String AI_CHUNK_URL = "http://localhost:8000/api/embeddings/chunk";
     private final RestTemplate restTemplate;
 
     public AiServiceClient() {
@@ -27,6 +30,79 @@ public class AiServiceClient {
     public static class AiAnalysisResponse {
         public List<Double> chunk_embedding;
         public List<ConceptData> extracted_concepts;
+    }
+
+    public static class EmbeddingResponse {
+        public List<Double> embedding;
+    }
+
+    public static class NliResponse {
+        public String label;
+        public Double confidence;
+        public Map<String, Double> scores;
+    }
+
+    public static class SemanticChunkResponse {
+        public List<String> chunks;
+    }
+
+    public List<String> semanticChunk(String text) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> requestBody = Map.of(
+                "text", text,
+                "min_words", 60,
+                "max_words", 280,
+                "similarity_threshold", 0.45
+        );
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<SemanticChunkResponse> response = restTemplate.postForEntity(AI_CHUNK_URL, request, SemanticChunkResponse.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null && response.getBody().chunks != null) {
+                return response.getBody().chunks;
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to semantic-chunk from AI service: " + e.getMessage());
+        }
+        return null;
+    }
+
+    public NliResponse classifyNli(String textA, String textB) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, String> requestBody = Map.of("text_a", textA, "text_b", textB);
+        HttpEntity<Map<String, String>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<NliResponse> response = restTemplate.postForEntity(AI_NLI_URL, request, NliResponse.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return response.getBody();
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to classify NLI from AI service: " + e.getMessage());
+        }
+        return null;
+    }
+
+    public List<Double> generateEmbedding(String text) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, String> requestBody = Map.of("text", text);
+        HttpEntity<Map<String, String>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<EmbeddingResponse> response = restTemplate.postForEntity(AI_EMBED_URL, request, EmbeddingResponse.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return response.getBody().embedding;
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to get embedding from AI service: " + e.getMessage());
+        }
+        return null;
     }
 
     public AiAnalysisResponse analyzeText(String text) {

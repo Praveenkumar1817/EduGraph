@@ -1,0 +1,38 @@
+package com.project.knowledgegraph.learning.controller;
+
+import com.project.knowledgegraph.learning.service.LearningService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/learning")
+@CrossOrigin(origins = "*")
+public class LearningController {
+
+    private final LearningService learningService;
+
+    public LearningController(LearningService learningService) {
+        this.learningService = learningService;
+    }
+
+    @GetMapping("/path/{targetConceptId}")
+    public Map<String, Object> getLearningPath(@PathVariable String targetConceptId) {
+        return learningService.getLearningPath(targetConceptId);
+    }
+
+    @GetMapping("/recommendations")
+    public List<Map<String, Object>> getRecommendations() {
+        return learningService.getRecommendations();
+    }
+
+    @GetMapping("/search")
+    public ResponseEntity<Map<String, Object>> hybridSearch(@RequestParam("q") String query) {
+        if (query == null || query.trim().isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(learningService.hybridSearch(query.trim()));
+    }
+}

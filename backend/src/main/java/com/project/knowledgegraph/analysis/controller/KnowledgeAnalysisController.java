@@ -1,0 +1,91 @@
+package com.project.knowledgegraph.analysis.controller;
+
+import com.project.knowledgegraph.analysis.service.KnowledgeAnalysisService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/analysis")
+@CrossOrigin(origins = "*")
+public class KnowledgeAnalysisController {
+
+    private final KnowledgeAnalysisService analysisService;
+
+    public KnowledgeAnalysisController(KnowledgeAnalysisService analysisService) {
+        this.analysisService = analysisService;
+    }
+
+    @GetMapping("/overview")
+    public Map<String, Object> getOverview() {
+        return analysisService.getAnalysisOverview();
+    }
+
+    @PostMapping("/links/approve")
+    public ResponseEntity<Void> approveLink(@RequestBody Map<String, String> payload) {
+        String sourceId = payload.get("sourceId");
+        String targetId = payload.get("targetId");
+        if (sourceId == null || targetId == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        analysisService.approveRelatedLink(sourceId, targetId);
+        return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/conflicts/review")
+    public ResponseEntity<Void> reviewConflict(@RequestBody Map<String, String> payload) {
+        String chunkAId = payload.get("chunkAId");
+        String chunkBId = payload.get("chunkBId");
+        String status = payload.get("status");
+        if (chunkAId == null || chunkBId == null || status == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        analysisService.reviewConflict(chunkAId, chunkBId, status);
+        return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/conflicts/nli")
+    public ResponseEntity<Map<String, Object>> classifyConflictNli(@RequestBody Map<String, String> payload) {
+        String chunkAId = payload.get("chunkAId");
+        String chunkBId = payload.get("chunkBId");
+        if (chunkAId == null || chunkBId == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(analysisService.classifyConflictWithNli(chunkAId, chunkBId));
+    }
+
+    @GetMapping("/curation")
+    public Map<String, Object> getCurationQueue() {
+        return analysisService.getCurationQueue();
+    }
+
+    @PostMapping("/concepts/{id}/promote")
+    public ResponseEntity<Void> promoteConcept(@PathVariable String id, @RequestBody(required = false) Map<String, String> payload) {
+        String domain = payload != null ? payload.get("domain") : null;
+        analysisService.promoteCandidate(id, domain);
+        return ResponseEntity.ok().build();
+    }
+
+    @DeleteMapping("/concepts/{id}")
+    public ResponseEntity<Void> deleteConcept(@PathVariable String id) {
+        analysisService.deleteConcept(id);
+        return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/concepts/merge")
+    public ResponseEntity<Void> mergeConcepts(@RequestBody Map<String, String> payload) {
+        String keepId = payload.get("keepId");
+        String mergeId = payload.get("mergeId");
+        if (keepId == null || mergeId == null || keepId.equals(mergeId)) {
+            return ResponseEntity.badRequest().build();
+        }
+        analysisService.mergeConcepts(keepId, mergeId);
+        return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/benchmark")
+    public Map<String, Object> runBenchmark() {
+        return analysisService.runEvaluationBenchmark();
+    }
+}

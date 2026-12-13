@@ -1,0 +1,306 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import axios from 'axios';
+import {
+  Compass,
+  Search,
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
+  BookOpen,
+  ArrowRight,
+  Route,
+  FileText
+} from 'lucide-react';
+
+export default function LearningPage() {
+  const [concepts, setConcepts] = useState<any[]>([]);
+  const [selectedConceptId, setSelectedConceptId] = useState<string>('');
+  const [pathData, setPathData] = useState<any>(null);
+  const [loadingPath, setLoadingPath] = useState(false);
+
+  const [recommendations, setRecommendations] = useState<any[]>([]);
+  const [query, setQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<any>(null);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    const loadInitial = async () => {
+      try {
+        const [conceptsRes, recRes] = await Promise.all([
+          axios.get('/api/concepts'),
+          axios.get('/api/learning/recommendations')
+        ]);
+        const sorted = (conceptsRes.data || []).sort((a: any, b: any) =>
+          (a.name || '').localeCompare(b.name || '')
+        );
+        setConcepts(sorted);
+        setRecommendations(recRes.data || []);
+        if (sorted.length > 0) {
+          const defaultTarget = sorted.find((c: any) => c.name === 'Transactions') || sorted[0];
+          setSelectedConceptId(defaultTarget.id);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    loadInitial();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedConceptId) return;
+    const fetchPath = async () => {
+      setLoadingPath(true);
+      try {
+        const res = await axios.get(`/api/learning/path/${selectedConceptId}`);
+        setPathData(res.data);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoadingPath(false);
+      }
+    };
+    fetchPath();
+  }, [selectedConceptId]);
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    setSearching(true);
+    try {
+      const res = await axios.get('/api/learning/search', { params: { q: query.trim() } });
+      setSearchResults(res.data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  return (
+    <div className="p-8 h-full overflow-y-auto bg-slate-950 text-slate-200">
+      <div className="max-w-7xl mx-auto space-y-8">
+        {/* Header */}
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-white flex items-center gap-3">
+            <Compass className="w-8 h-8 text-indigo-400" />
+            Study Paths & Hybrid Graph Search
+          </h1>
+          <p className="text-slate-400 text-sm mt-1">
+            Traverse prerequisite chains in Neo4j, discover what to study next, and run grounded semantic + graph retrieval across your materials.
+          </p>
+        </div>
+
+        {/* Hybrid GraphRAG Search */}
+        <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+          <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
+            <Search className="w-5 h-5 text-sky-400" />
+            Grounded Hybrid Search (Vector + Graph)
+          </h2>
+          <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-3 mb-5">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Ask a technical question (e.g., How do joins or process scheduling work?)..."
+              className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-200 focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="submit"
+              disabled={searching}
+              className="flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/50 text-white px-6 py-3 rounded-xl font-semibold transition-all"
+            >
+              {searching ? <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div> : <Sparkles className="w-4 h-4" />}
+              {searching ? 'Searching...' : 'Search Graph'}
+            </button>
+          </form>
+
+          {searchResults && (
+            <div className="space-y-4">
+              {searchResults.relatedConcepts?.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-slate-800/80">
+                  <span className="text-xs font-semibold uppercase text-slate-500 mr-1">Graph Concepts:</span>
+                  {searchResults.relatedConcepts.map((rc: any) => (
+                    <button
+                      key={rc.id}
+                      onClick={() => setSelectedConceptId(rc.id)}
+                      className="text-xs px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/25 transition-colors"
+                    >
+                      {rc.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {searchResults.results?.length === 0 ? (
+                <p className="text-sm text-slate-400">No matching passages found in your uploaded resources.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {searchResults.results.map((r: any) => (
+                    <div key={r.chunkId} className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <Link to={`/resources/${r.resourceId}`} className="text-sm font-bold text-indigo-400 hover:underline flex items-center gap-1.5">
+                            <FileText className="w-4 h-4" />
+                            {r.resourceTitle}
+                          </Link>
+                          <span className="text-xs px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 font-semibold">
+                            Score: {r.score}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed line-clamp-5 mb-3">{r.content}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/60 text-xs text-slate-500">
+                        <span>{r.topic} • Page {r.pageNumber}</span>
+                        <div className="flex flex-wrap gap-1">
+                          {r.concepts?.slice(0, 3).map((cn: string) => (
+                            <span key={cn} className="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">{cn}</span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Learning Path & Recommendations */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left: Prerequisite Learning Path */}
+          <div className="lg:col-span-7 bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <Route className="w-5 h-5 text-indigo-400" />
+                Prerequisite Learning Path
+              </h2>
+              <select
+                value={selectedConceptId}
+                onChange={(e) => setSelectedConceptId(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+              >
+                {concepts.map((c: any) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.domain || 'General'})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {pathData && (
+              <div className="flex gap-3 mb-5 text-xs">
+                <span className="px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
+                  Total Steps: <strong>{pathData.totalSteps}</strong>
+                </span>
+                <span className="px-3 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                  Covered: <strong>{pathData.coveredSteps}</strong>
+                </span>
+                <span className="px-3 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400">
+                  Missing Material: <strong>{pathData.missingSteps}</strong>
+                </span>
+              </div>
+            )}
+
+            {loadingPath ? (
+              <div className="py-12 flex justify-center">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500"></div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(pathData?.steps || []).map((step: any, index: number) => {
+                  const isCovered = step.resources && step.resources.length > 0;
+                  return (
+                    <div key={step.id} className="bg-slate-950 border border-slate-800 rounded-xl p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${isCovered ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'}`}>
+                            {index + 1}
+                          </div>
+                          <div>
+                            <div className="font-bold text-white text-sm flex items-center gap-2">
+                              {step.name}
+                              {index === (pathData?.steps?.length || 1) - 1 && (
+                                <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Target</span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500">{step.domain} • {step.difficulty}</div>
+                          </div>
+                        </div>
+                        {isCovered ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Covered
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400">
+                            <AlertCircle className="w-3.5 h-3.5" /> Missing Material
+                          </span>
+                        )}
+                      </div>
+
+                      {step.description && (
+                        <p className="text-xs text-slate-400 mt-2">{step.description}</p>
+                      )}
+
+                      {isCovered && (
+                        <div className="mt-3 pt-2.5 border-t border-slate-800/60 flex flex-wrap gap-1.5">
+                          {step.resources.map((r: any) => (
+                            <Link
+                              key={r.id}
+                              to={`/resources/${r.id}`}
+                              className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 hover:bg-indigo-500/20"
+                            >
+                              <BookOpen className="w-3 h-3" /> {r.title}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Right: What to Read Next */}
+          <div className="lg:col-span-5 bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
+            <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
+              <Sparkles className="w-5 h-5 text-amber-400" />
+              What Should I Read Next?
+            </h2>
+            <p className="text-xs text-slate-400 mb-4">
+              Graph frontier concepts whose prerequisites are already covered in your library, but which have no study material yet.
+            </p>
+            {recommendations.length === 0 ? (
+              <p className="text-sm text-slate-400 bg-slate-950 border border-slate-800 rounded-xl p-4">
+                No frontier recommendations yet—upload resources or explore a target concept on the left.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {recommendations.map((rec: any) => (
+                  <div
+                    key={rec.id}
+                    onClick={() => setSelectedConceptId(rec.id)}
+                    className="cursor-pointer bg-slate-950 border border-slate-800 hover:border-indigo-500/50 rounded-xl p-4 transition-all"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="font-bold text-white text-sm">{rec.name}</span>
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
+                        {rec.coveredPrereqCount}/{rec.totalPrereqCount} prereqs ready
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 mb-2">{rec.domain} • {rec.difficulty}</div>
+                    <div className="flex items-center justify-between text-xs text-indigo-300">
+                      <span>Ready from: {rec.satisfiedPrerequisites?.join(', ')}</span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -15,11 +15,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.stereotype.Component;
 
 import java.util.*;
 
-@Component
 @Order(2)
 public class ResourceSeedRunner implements CommandLineRunner {
     @Autowired private ResourceRepository resourceRepository;

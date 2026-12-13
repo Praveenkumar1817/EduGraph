@@ -42,6 +42,7 @@ public class PdfProcessingService {
     @Autowired private SectionRepository sectionRepository;
     @Autowired private ChunkRepository chunkRepository;
     @Autowired private AiServiceClient aiServiceClient;
+    @Autowired private UploadJobService uploadJobService;
 
     private static final String UPLOAD_DIR = "uploads/";
 
@@ -52,10 +53,15 @@ public class PdfProcessingService {
         }
 
         String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "upload.pdf";
-        String ext = getExtension(originalFilename);
         String fileName = UUID.randomUUID() + "_" + originalFilename;
         Path filePath = uploadPath.resolve(fileName);
         file.transferTo(filePath.toFile());
+        return processSavedFile(filePath, originalFilename, fileName, title, description, difficulty, topic, null);
+    }
+
+    public Resource processSavedFile(Path filePath, String originalFilename, String fileName, String title, String description, String difficulty, String topic, String jobId) throws IOException {
+        Path uploadPath = Paths.get(System.getProperty("user.dir"), UPLOAD_DIR).toAbsolutePath().normalize();
+        String ext = getExtension(originalFilename);
 
         String resolvedTopic = (topic != null && !topic.trim().isEmpty() && !"AUTO".equalsIgnoreCase(topic.trim()))
                 ? topic.trim()
@@ -75,12 +81,16 @@ public class PdfProcessingService {
         resource = resourceRepository.save(resource);
 
         try {
+            if (jobId != null) uploadJobService.updateProgress(jobId, "Extracting text...", 0, 0);
             List<String> pages = extractPages(filePath, ext);
-            createSectionAndIndexPages(resource, "Document Body", pages);
+            createSectionAndIndexPages(resource, "Document Body", pages, jobId);
         } catch (Exception e) {
             e.printStackTrace();
+            if (jobId != null) uploadJobService.fail(jobId, e.getMessage());
             throw new IOException("Failed to process file: " + e.getMessage());
         }
+
+        if (jobId != null) uploadJobService.updateProgress(jobId, "Organizing into topic folder...", 1, 1);
 
         // Resolve final topic (manual or auto-detected from dominant concept domain) and move file to topic folder
         resolvedTopic = resolveFinalTopic(resolvedTopic, resource.getId());
@@ -96,6 +106,7 @@ public class PdfProcessingService {
         resource.setTopic(resolvedTopic);
         resource.setUrl(organizedUrl);
         resourceRepository.updateResourceTopicAndUrl(resource.getId(), resolvedTopic, organizedUrl);
+        if (jobId != null) uploadJobService.complete(jobId, resource.getId());
 
         return resource;
     }
@@ -142,7 +153,7 @@ public class PdfProcessingService {
         resource = resourceRepository.save(resource);
 
         try {
-            createSectionAndIndexPages(resource, "Webpage Content", List.of(text));
+            createSectionAndIndexPages(resource, "Webpage Content", List.of(text), null);
         } catch (Exception e) {
             e.printStackTrace();
             throw new IOException("Failed to index webpage: " + e.getMessage());
@@ -165,7 +176,7 @@ public class PdfProcessingService {
         return resource;
     }
 
-    private void createSectionAndIndexPages(Resource resource, String sectionTitle, List<String> pages) {
+    private void createSectionAndIndexPages(Resource resource, String sectionTitle, List<String> pages, String jobId) {
         int totalPages = Math.max(1, pages.size());
         Section section = new Section();
         section.setId("sec-" + UUID.randomUUID().toString().substring(0, 8));
@@ -176,13 +187,18 @@ public class PdfProcessingService {
         section.setPageEnd(totalPages);
         section = sectionRepository.save(section);
 
+        int estimatedChunks = Math.max(1, pages.stream()
+                .filter(p -> p != null && !p.trim().isEmpty())
+                .mapToInt(p -> Math.max(1, (p.trim().split("\\s+").length + 249) / 250))
+                .sum());
+
         int chunkGlobalIndex = 1;
         for (int idx = 0; idx < pages.size(); idx++) {
             String pageText = pages.get(idx);
             if (pageText == null || pageText.trim().isEmpty()) {
                 continue;
             }
-            chunkGlobalIndex = chunkAndIndexPage(resource, section, pageText, idx + 1, chunkGlobalIndex);
+            chunkGlobalIndex = chunkAndIndexPage(resource, section, pageText, idx + 1, chunkGlobalIndex, jobId, estimatedChunks);
         }
     }
 
@@ -239,58 +255,70 @@ public class PdfProcessingService {
         return pages;
     }
 
-    private int chunkAndIndexPage(Resource resource, Section section, String pageText, int pageNumber, int chunkGlobalIndex) {
-        String[] words = pageText.split("\\s+");
-        StringBuilder chunkContent = new StringBuilder();
-        int wordCount = 0;
+    private int chunkAndIndexPage(Resource resource, Section section, String pageText, int pageNumber, int chunkGlobalIndex, String jobId, int estimatedChunks) {
+        List<String> semanticChunks = aiServiceClient.semanticChunk(pageText);
+        if (semanticChunks == null || semanticChunks.isEmpty()) {
+            semanticChunks = fallbackSentenceChunks(pageText, 280);
+        }
 
-        for (int i = 0; i < words.length; i++) {
-            chunkContent.append(words[i]).append(" ");
-            wordCount++;
+        int totalForJob = Math.max(estimatedChunks, chunkGlobalIndex + semanticChunks.size() - 1);
+        for (String content : semanticChunks) {
+            String trimmed = content != null ? content.trim() : "";
+            if (trimmed.isEmpty()) continue;
 
-            if (wordCount >= 300 || i == words.length - 1) {
-                String content = chunkContent.toString().trim();
-                if (!content.isEmpty()) {
-                    Chunk chunk = new Chunk();
-                    chunk.setId("chk-" + UUID.randomUUID().toString().substring(0, 8));
-                    chunk.setSectionId(section.getId());
-                    chunk.setResourceId(resource.getId());
-                    chunk.setContent(content);
-                    chunk.setPageNumber(pageNumber);
-                    chunk.setChunkIndex(chunkGlobalIndex++);
+            if (jobId != null) {
+                uploadJobService.updateProgress(jobId, "Embedding & mapping chunk " + chunkGlobalIndex + "...", chunkGlobalIndex, totalForJob);
+            }
 
-                    AiServiceClient.AiAnalysisResponse analysis = aiServiceClient.analyzeText(content);
-                    if (analysis != null && analysis.chunk_embedding != null) {
-                        chunk.setEmbedding(analysis.chunk_embedding);
-                    }
+            Chunk chunk = new Chunk();
+            chunk.setId("chk-" + UUID.randomUUID().toString().substring(0, 8));
+            chunk.setSectionId(section.getId());
+            chunk.setResourceId(resource.getId());
+            chunk.setContent(trimmed);
+            chunk.setPageNumber(pageNumber);
+            chunk.setChunkIndex(chunkGlobalIndex++);
 
-                    chunkRepository.save(chunk);
+            AiServiceClient.AiAnalysisResponse analysis = aiServiceClient.analyzeText(trimmed);
+            if (analysis != null && analysis.chunk_embedding != null) {
+                chunk.setEmbedding(analysis.chunk_embedding);
+            }
 
-                    if (analysis != null) {
-                        int matched = 0;
-                        if (analysis.chunk_embedding != null) {
-                            matched = chunkRepository.linkChunkToConcepts(chunk.getId(), analysis.chunk_embedding);
-                        }
-                        if (matched == 0 && analysis.extracted_concepts != null) {
-                            for (AiServiceClient.ConceptData cd : analysis.extracted_concepts) {
-                                chunkRepository.linkDynamicConcept(chunk.getId(), cd.name, cd.embedding);
-                            }
-                        }
-                    }
+            chunkRepository.save(chunk);
+
+            if (analysis != null) {
+                int matched = 0;
+                if (analysis.chunk_embedding != null) {
+                    matched = chunkRepository.linkChunkToConcepts(chunk.getId(), analysis.chunk_embedding);
                 }
-
-                chunkContent = new StringBuilder();
-                wordCount = 0;
-                if (i != words.length - 1) {
-                    int backtrack = Math.min(50, i);
-                    for (int j = i - backtrack + 1; j <= i; j++) {
-                        chunkContent.append(words[j]).append(" ");
-                        wordCount++;
+                if (matched == 0 && analysis.extracted_concepts != null) {
+                    for (AiServiceClient.ConceptData cd : analysis.extracted_concepts) {
+                        chunkRepository.linkDynamicConcept(chunk.getId(), cd.name, cd.embedding);
                     }
                 }
             }
         }
         return chunkGlobalIndex;
+    }
+
+    private List<String> fallbackSentenceChunks(String text, int maxWords) {
+        List<String> result = new ArrayList<>();
+        String[] sentences = text.trim().split("(?<=[.!?])\\s+");
+        StringBuilder buf = new StringBuilder();
+        int count = 0;
+        for (String s : sentences) {
+            int w = s.split("\\s+").length;
+            if (count + w > maxWords && count > 0) {
+                result.add(buf.toString().trim());
+                buf = new StringBuilder();
+                count = 0;
+            }
+            buf.append(s).append(" ");
+            count += w;
+        }
+        if (buf.length() > 0) {
+            result.add(buf.toString().trim());
+        }
+        return result;
     }
 
     private String getExtension(String filename) {
