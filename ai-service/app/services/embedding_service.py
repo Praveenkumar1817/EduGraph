@@ -1,12 +1,14 @@
+import json
 import logging
 import math
 import re
+import urllib.request
 from typing import List
 
 from keybert import KeyBERT
 from sentence_transformers import SentenceTransformer, CrossEncoder
 
-from app.config import EMBEDDING_MODEL, EMBEDDING_DIMENSION
+from app.config import EMBEDDING_MODEL, EMBEDDING_DIMENSION, OLLAMA_URL, OLLAMA_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -155,10 +157,36 @@ class EmbeddingService:
             return False
         return True
 
+    def _extract_with_ollama(self, text: str, top_n: int) -> List[str]:
+        """Try local Ollama if running; return empty list if unavailable."""
+        try:
+            prompt = (
+                f"Extract up to {top_n} canonical Computer Science or technical concepts taught in this text. "
+                "Return ONLY a JSON array of short concept names (e.g. [\"SQL\", \"JOIN\"]). "
+                "Ignore table/column names, sample person/city names, and numbers.\n\n"
+                f"Text:\n{text[:1500]}"
+            )
+            payload = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False}).encode("utf-8")
+            req = urllib.request.Request(OLLAMA_URL, data=payload, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                raw = data.get("response", "")
+                match = re.search(r"\[.*?\]", raw, re.DOTALL)
+                if match:
+                    items = json.loads(match.group(0))
+                    return [str(x).strip().title() for x in items if str(x).strip()][:top_n]
+        except Exception:
+            pass
+        return []
+
     def extract_keywords(self, text: str, top_n: int = 2) -> List[str]:
-        """Extract distinct, filtered single-word concept candidates using KeyBERT with MMR."""
+        """Extract distinct concepts via local Ollama if available, falling back to filtered KeyBERT."""
         if not text or not text.strip():
             return []
+
+        ollama_concepts = self._extract_with_ollama(text, top_n)
+        if ollama_concepts:
+            return ollama_concepts
 
         if not self.is_loaded() or self.kw_model is None:
             raise RuntimeError("Embedding model is not loaded")
