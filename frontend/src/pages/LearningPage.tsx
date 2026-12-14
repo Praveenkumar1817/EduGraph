@@ -22,22 +22,34 @@ export default function LearningPage() {
   const [loadingPath, setLoadingPath] = useState(false);
 
   const [recommendations, setRecommendations] = useState<any[]>([]);
+  const [topicReadiness, setTopicReadiness] = useState<any[]>([]);
+  const [behaviorEvents, setBehaviorEvents] = useState<number>(0);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any>(null);
   const [searching, setSearching] = useState(false);
 
+  const refreshRecommendations = async () => {
+    try {
+      const recRes = await axios.get('/api/learning/behavior-recommendations');
+      setRecommendations(recRes.data?.recommendations || []);
+      setTopicReadiness(recRes.data?.topicReadiness || []);
+      setBehaviorEvents(recRes.data?.eventCount || 0);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   useEffect(() => {
     const loadInitial = async () => {
       try {
-        const [conceptsRes, recRes] = await Promise.all([
+        const [conceptsRes] = await Promise.all([
           axios.get('/api/concepts'),
-          axios.get('/api/learning/recommendations')
+          refreshRecommendations()
         ]);
         const sorted = (conceptsRes.data || []).sort((a: any, b: any) =>
           (a.name || '').localeCompare(b.name || '')
         );
         setConcepts(sorted);
-        setRecommendations(recRes.data || []);
         if (sorted.length > 0) {
           const defaultTarget = sorted.find((c: any) => c.name === 'Transactions') || sorted[0];
           setSelectedConceptId(defaultTarget.id);
@@ -48,6 +60,19 @@ export default function LearningPage() {
     };
     loadInitial();
   }, []);
+
+  const handleMarkMastery = async (conceptId: string, conceptName: string, actionType: 'MARK_MASTERED' | 'MARK_NEEDS_REVIEW') => {
+    try {
+      await axios.post('/api/learning/behavior', {
+        actionType,
+        targetId: conceptId,
+        targetName: conceptName
+      });
+      refreshRecommendations();
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   useEffect(() => {
     if (!selectedConceptId) return;
@@ -296,9 +321,9 @@ export default function LearningPage() {
                         <p className="text-xs text-slate-400 mt-2">{step.description}</p>
                       )}
 
-                      {isCovered && (
-                        <div className="mt-3 pt-2.5 border-t border-slate-800/60 flex flex-wrap gap-1.5">
-                          {step.resources.map((r: any) => (
+                      <div className="mt-3 pt-2.5 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {isCovered && step.resources.map((r: any) => (
                             <Link
                               key={r.id}
                               to={`/resources/${r.id}`}
@@ -308,7 +333,21 @@ export default function LearningPage() {
                             </Link>
                           ))}
                         </div>
-                      )}
+                        <div className="flex gap-1.5">
+                          <button
+                            onClick={() => handleMarkMastery(step.id, step.name, 'MARK_MASTERED')}
+                            className="text-[11px] px-2 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/20"
+                          >
+                            Mastered
+                          </button>
+                          <button
+                            onClick={() => handleMarkMastery(step.id, step.name, 'MARK_NEEDS_REVIEW')}
+                            className="text-[11px] px-2 py-1 rounded bg-amber-500/10 hover:bg-amber-500/25 text-amber-300 border border-amber-500/20"
+                          >
+                            Needs Review
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   );
                 })}
@@ -316,21 +355,44 @@ export default function LearningPage() {
             )}
           </div>
 
-          {/* Right: What to Read Next */}
+          {/* Right: Behavior-Based Recommendations & Topic Readiness */}
           <div className="lg:col-span-5 bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-            <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
-              <Sparkles className="w-5 h-5 text-amber-400" />
-              What Should I Read Next?
-            </h2>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-amber-400" />
+                Recommended Next
+              </h2>
+              <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+                {behaviorEvents} behavior signals
+              </span>
+            </div>
             <p className="text-xs text-slate-400 mb-4">
-              Graph frontier concepts whose prerequisites are already covered in your library, but which have no study material yet.
+              Ranked dynamically from your searches, graph views, prerequisite readiness, and mastery feedback.
             </p>
+
+            {topicReadiness.length > 0 && (
+              <div className="mb-5 bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Topic Readiness</div>
+                {topicReadiness.slice(0, 5).map((tr: any) => (
+                  <div key={tr.domain} className="space-y-1">
+                    <div className="flex justify-between text-xs text-slate-300">
+                      <span>{tr.domain}</span>
+                      <span>{tr.readinessPct}% ({tr.masteredCount} mastered)</span>
+                    </div>
+                    <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-full bg-emerald-500 transition-all" style={{ width: `${tr.readinessPct}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {recommendations.length === 0 ? (
               <p className="text-sm text-slate-400 bg-slate-950 border border-slate-800 rounded-xl p-4">
-                No frontier recommendations yet—upload resources or explore a target concept on the left.
+                All concepts are mastered or no recommendations yet!
               </p>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
                 {recommendations.map((rec: any) => (
                   <div
                     key={rec.id}
@@ -339,14 +401,38 @@ export default function LearningPage() {
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <span className="font-bold text-white text-sm">{rec.name}</span>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
-                        {rec.coveredPrereqCount}/{rec.totalPrereqCount} prereqs ready
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                        {rec.matchPercent}% match
                       </span>
                     </div>
                     <div className="text-xs text-slate-500 mb-2">{rec.domain} • {rec.difficulty}</div>
-                    <div className="flex items-center justify-between text-xs text-indigo-300">
-                      <span>Ready from: {rec.satisfiedPrerequisites?.join(', ')}</span>
-                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    {rec.reasons?.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mb-2.5">
+                        {rec.reasons.map((rs: string, i: number) => (
+                          <span key={i} className="text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">
+                            {rs}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/60">
+                      <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={() => handleMarkMastery(rec.id, rec.name, 'MARK_MASTERED')}
+                          className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/20"
+                        >
+                          Mark Mastered
+                        </button>
+                        <button
+                          onClick={() => handleMarkMastery(rec.id, rec.name, 'MARK_NEEDS_REVIEW')}
+                          className="text-[11px] px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/25 text-amber-300 border border-amber-500/20"
+                        >
+                          Needs Review
+                        </button>
+                      </div>
+                      <span className="text-xs text-indigo-300 flex items-center gap-1">
+                        Path <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </span>
                     </div>
                   </div>
                 ))}

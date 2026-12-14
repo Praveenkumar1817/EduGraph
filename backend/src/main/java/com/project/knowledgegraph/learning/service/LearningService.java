@@ -4,6 +4,8 @@ import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
@@ -18,6 +20,7 @@ public class LearningService {
     }
 
     public Map<String, Object> getLearningPath(String targetConceptId) {
+        recordBehavior("LEARNING_PATH", targetConceptId, null, null);
         // Fetch target + all transitive prerequisites ordered from deepest foundation to target
         List<Map<String, Object>> steps = new ArrayList<>(
                 neo4jClient.query("""
@@ -159,6 +162,14 @@ public class LearningService {
         response.put("query", queryText);
         response.put("results", chunks);
         response.put("relatedConcepts", relatedConcepts);
+
+        for (Map<String, Object> rc : relatedConcepts) {
+            recordBehavior("SEARCH", String.valueOf(rc.get("id")), String.valueOf(rc.get("name")), queryText);
+        }
+        if (relatedConcepts.isEmpty()) {
+            recordBehavior("SEARCH", null, null, queryText);
+        }
+
         return response;
     }
 
@@ -228,5 +239,201 @@ public class LearningService {
         out.put("concepts", concepts);
         out.put("warnings", warnings);
         return out;
+    }
+
+    public void recordBehavior(String actionType, String targetId, String targetName, String queryText) {
+        if (actionType == null || actionType.isBlank()) return;
+        String now = Instant.now().toString();
+        neo4jClient.query("""
+                CREATE (b:BehaviorEvent {
+                    id: randomUUID(),
+                    actionType: $actionType,
+                    targetId: $targetId,
+                    targetName: $targetName,
+                    queryText: $queryText,
+                    timestamp: $ts
+                })
+                """)
+                .bind(actionType).to("actionType")
+                .bind(targetId == null ? "" : targetId).to("targetId")
+                .bind(targetName == null ? "" : targetName).to("targetName")
+                .bind(queryText == null ? "" : queryText).to("queryText")
+                .bind(now).to("ts")
+                .run();
+
+        if (targetId != null && !targetId.isBlank()) {
+            if ("MARK_MASTERED".equals(actionType)) {
+                neo4jClient.query("MATCH (c:Concept {id: $id}) SET c.masteryStatus = 'MASTERED'")
+                        .bind(targetId).to("id").run();
+            } else if ("MARK_NEEDS_REVIEW".equals(actionType)) {
+                neo4jClient.query("MATCH (c:Concept {id: $id}) SET c.masteryStatus = 'NEEDS_REVIEW'")
+                        .bind(targetId).to("id").run();
+            } else if ("RESET_MASTERY".equals(actionType)) {
+                neo4jClient.query("MATCH (c:Concept {id: $id}) REMOVE c.masteryStatus")
+                        .bind(targetId).to("id").run();
+            }
+        }
+    }
+
+    public Map<String, Object> getBehaviorRecommendations() {
+        Collection<Map<String, Object>> events = neo4jClient.query("""
+                MATCH (b:BehaviorEvent)
+                RETURN b.actionType AS actionType,
+                       b.targetId AS targetId,
+                       b.targetName AS targetName,
+                       b.queryText AS queryText,
+                       b.timestamp AS timestamp
+                ORDER BY b.timestamp DESC
+                LIMIT 120
+                """).fetch().all();
+
+        Map<String, Double> directInterest = new HashMap<>();
+        List<String> recentQueries = new ArrayList<>();
+        Instant now = Instant.now();
+
+        for (Map<String, Object> ev : events) {
+            String action = String.valueOf(ev.get("actionType"));
+            String targetId = String.valueOf(ev.get("targetId"));
+            String q = String.valueOf(ev.get("queryText"));
+            if (q != null && !q.isBlank() && recentQueries.size() < 15) {
+                recentQueries.add(q.toLowerCase(Locale.ROOT));
+            }
+
+            double days = 0.0;
+            try {
+                days = Math.max(0.0, ChronoUnit.HOURS.between(Instant.parse(String.valueOf(ev.get("timestamp"))), now) / 24.0);
+            } catch (Exception ignored) {
+            }
+            double decay = Math.exp(-0.1 * days);
+            double baseWeight = switch (action) {
+                case "MARK_NEEDS_REVIEW" -> 4.0;
+                case "SEARCH" -> 2.5;
+                case "LEARNING_PATH" -> 2.0;
+                case "VIEW_CONCEPT", "VIEW_RESOURCE" -> 1.5;
+                case "UPLOAD" -> 3.0;
+                default -> 1.0;
+            };
+            if (targetId != null && !targetId.isBlank()) {
+                directInterest.merge(targetId, baseWeight * decay, Double::sum);
+            }
+        }
+
+        Collection<Map<String, Object>> conceptRows = neo4jClient.query("""
+                MATCH (c:Concept)
+                OPTIONAL MATCH (r:Resource)-[:COVERS]->(c)
+                OPTIONAL MATCH (pre:Concept)-[:PREREQUISITE_OF]->(c)
+                OPTIONAL MATCH (c)-[:PREREQUISITE_OF|RELATED_TO]-(nbr:Concept)
+                WITH c,
+                     count(DISTINCT r) AS resourceCount,
+                     collect(DISTINCT pre) AS allPrereqs,
+                     collect(DISTINCT nbr.id) AS neighborIds
+                WITH c, resourceCount, allPrereqs, neighborIds,
+                     [p IN allPrereqs WHERE (:Resource)-[:COVERS]->(p) OR p.masteryStatus = 'MASTERED'] AS readyPrereqs
+                RETURN c.id AS id,
+                       c.name AS name,
+                       coalesce(c.domain, 'General') AS domain,
+                       coalesce(c.difficulty, 'Intermediate') AS difficulty,
+                       coalesce(c.description, '') AS description,
+                       c.masteryStatus AS masteryStatus,
+                       resourceCount,
+                       size(allPrereqs) AS totalPrereqCount,
+                       size(readyPrereqs) AS readyPrereqCount,
+                       [p IN readyPrereqs | p.name] AS satisfiedPrerequisites,
+                       neighborIds
+                """).fetch().all();
+
+        Map<String, Double> domainInterest = new HashMap<>();
+        Map<String, int[]> domainCounts = new HashMap<>();
+        for (Map<String, Object> row : conceptRows) {
+            String cid = String.valueOf(row.get("id"));
+            String dom = String.valueOf(row.get("domain"));
+            long resCount = ((Number) row.get("resourceCount")).longValue();
+            String mastery = row.get("masteryStatus") != null ? String.valueOf(row.get("masteryStatus")) : null;
+
+            domainInterest.merge(dom, directInterest.getOrDefault(cid, 0.0) + (resCount > 0 ? 0.5 : 0.0), Double::sum);
+            int[] arr = domainCounts.computeIfAbsent(dom, k -> new int[3]);
+            arr[0]++;
+            if ("MASTERED".equals(mastery)) arr[1]++;
+            if (resCount > 0) arr[2]++;
+        }
+
+        List<Map<String, Object>> recommendations = new ArrayList<>();
+        for (Map<String, Object> row : conceptRows) {
+            String id = String.valueOf(row.get("id"));
+            String name = String.valueOf(row.get("name"));
+            String domain = String.valueOf(row.get("domain"));
+            String mastery = row.get("masteryStatus") != null ? String.valueOf(row.get("masteryStatus")) : null;
+            if ("MASTERED".equals(mastery)) continue;
+
+            long resourceCount = ((Number) row.get("resourceCount")).longValue();
+            int totalPrereq = ((Number) row.get("totalPrereqCount")).intValue();
+            int readyPrereq = ((Number) row.get("readyPrereqCount")).intValue();
+
+            @SuppressWarnings("unchecked")
+            List<String> neighborIds = (List<String>) row.get("neighborIds");
+            if (neighborIds == null) neighborIds = List.of();
+
+            double neighborScore = 0.0;
+            for (String nid : neighborIds) {
+                neighborScore += 0.45 * directInterest.getOrDefault(nid, 0.0);
+            }
+            double queryMatchBoost = recentQueries.stream().anyMatch(q -> q.contains(name.toLowerCase(Locale.ROOT))) ? 2.0 : 0.0;
+            double interestAffinity = Math.min(6.0, directInterest.getOrDefault(id, 0.0) + neighborScore + queryMatchBoost + Math.min(1.5, domainInterest.getOrDefault(domain, 0.0) * 0.25));
+            double prereqReadiness = totalPrereq > 0 ? (readyPrereq * 1.0 / totalPrereq) * 3.0 : 1.0;
+            double gapUrgency = "NEEDS_REVIEW".equals(mastery) ? 3.5 : (resourceCount == 0 ? 2.0 : (resourceCount == 1 ? 1.0 : 0.0));
+
+            double rawScore = interestAffinity + prereqReadiness + gapUrgency;
+            int matchPercent = (int) Math.min(99, Math.max(15, Math.round((rawScore / 10.5) * 100.0)));
+
+            List<String> reasons = new ArrayList<>();
+            if ("NEEDS_REVIEW".equals(mastery)) reasons.add("Marked as Needs Review");
+            if (directInterest.getOrDefault(id, 0.0) > 0 || queryMatchBoost > 0) reasons.add("Matches your recent searches & views");
+            else if (neighborScore > 0.3) reasons.add("Connected to topics you recently explored");
+            if (totalPrereq > 0 && readyPrereq > 0) reasons.add(readyPrereq + "/" + totalPrereq + " prerequisites ready");
+            if (resourceCount == 0) reasons.add("Missing from your uploaded materials");
+            else if (resourceCount == 1) reasons.add("Single-source (needs reinforcement)");
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", id);
+            item.put("name", name);
+            item.put("domain", domain);
+            item.put("difficulty", row.get("difficulty"));
+            item.put("description", row.get("description"));
+            item.put("masteryStatus", mastery);
+            item.put("resourceCount", resourceCount);
+            item.put("coveredPrereqCount", readyPrereq);
+            item.put("totalPrereqCount", totalPrereq);
+            item.put("satisfiedPrerequisites", row.get("satisfiedPrerequisites"));
+            item.put("score", Math.round(rawScore * 100.0) / 100.0);
+            item.put("matchPercent", matchPercent);
+            item.put("reasons", reasons);
+            recommendations.add(item);
+        }
+
+        recommendations.sort((a, b) -> Double.compare((Double) b.get("score"), (Double) a.get("score")));
+        List<Map<String, Object>> topRecs = recommendations.subList(0, Math.min(12, recommendations.size()));
+
+        List<Map<String, Object>> topicReadiness = new ArrayList<>();
+        for (Map.Entry<String, int[]> entry : domainCounts.entrySet()) {
+            int[] arr = entry.getValue();
+            int total = arr[0];
+            int mastered = arr[1];
+            int covered = arr[2];
+            int readinessPct = total > 0 ? (int) Math.round(((mastered * 1.0 + covered * 0.4) / (total * 1.4)) * 100.0) : 0;
+            Map<String, Object> tr = new LinkedHashMap<>();
+            tr.put("domain", entry.getKey());
+            tr.put("totalConcepts", total);
+            tr.put("masteredCount", mastered);
+            tr.put("coveredCount", covered);
+            tr.put("readinessPct", Math.min(100, readinessPct));
+            topicReadiness.add(tr);
+        }
+        topicReadiness.sort((a, b) -> Integer.compare((Integer) b.get("readinessPct"), (Integer) a.get("readinessPct")));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("eventCount", events.size());
+        result.put("recommendations", topRecs);
+        result.put("topicReadiness", topicReadiness);
+        return result;
     }
 }

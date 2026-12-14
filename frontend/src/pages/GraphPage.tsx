@@ -136,6 +136,11 @@ export default function GraphPage() {
       try {
         const response = await axios.get(`/api/concepts/${node.id}/graph`);
         setSelectedConcept(response.data);
+        axios.post('/api/learning/behavior', {
+          actionType: 'VIEW_CONCEPT',
+          targetId: node.id,
+          targetName: node.data.label
+        }).catch(() => {});
       } catch (err) {
         console.error(err);
       }

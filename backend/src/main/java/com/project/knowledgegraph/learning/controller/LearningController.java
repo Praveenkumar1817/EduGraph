@@ -43,4 +43,20 @@ public class LearningController {
         }
         return ResponseEntity.ok(learningService.getTopicCheatSheet(topic.trim()));
     }
+
+    @PostMapping("/behavior")
+    public ResponseEntity<Void> recordBehavior(@RequestBody Map<String, String> payload) {
+        learningService.recordBehavior(
+                payload.get("actionType"),
+                payload.get("targetId"),
+                payload.get("targetName"),
+                payload.get("queryText")
+        );
+        return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/behavior-recommendations")
+    public Map<String, Object> getBehaviorRecommendations() {
+        return learningService.getBehaviorRecommendations();
+    }
 }
