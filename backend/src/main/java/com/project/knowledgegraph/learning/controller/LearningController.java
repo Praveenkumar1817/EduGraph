@@ -59,4 +59,19 @@ public class LearningController {
     public Map<String, Object> getBehaviorRecommendations() {
         return learningService.getBehaviorRecommendations();
     }
+
+    @GetMapping("/flashcards")
+    public Map<String, Object> getFlashcards(@RequestParam(value = "topic", required = false) String topic) {
+        return learningService.getFlashcardsAndQuiz(topic);
+    }
+
+    @PostMapping("/compare-notes")
+    public ResponseEntity<Map<String, Object>> compareNotes(@RequestBody Map<String, String> payload) {
+        String referenceId = payload.get("referenceId");
+        String notesId = payload.get("notesId");
+        if (referenceId == null || notesId == null || referenceId.equals(notesId)) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(learningService.compareNotes(referenceId, notesId));
+    }
 }

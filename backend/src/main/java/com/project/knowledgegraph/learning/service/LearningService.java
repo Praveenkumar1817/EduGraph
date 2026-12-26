@@ -436,4 +436,177 @@ public class LearningService {
         result.put("topicReadiness", topicReadiness);
         return result;
     }
+
+    public Map<String, Object> getFlashcardsAndQuiz(String topic) {
+        String filterTopic = (topic != null && !topic.isBlank() && !"ALL".equalsIgnoreCase(topic.trim()))
+                ? topic.trim()
+                : null;
+
+        Collection<Map<String, Object>> rows = neo4jClient.query("""
+                MATCH (r:Resource)-[:COVERS]->(c:Concept)
+                WHERE $topic IS NULL OR coalesce(r.topic, 'General') = $topic
+                OPTIONAL MATCH (ch:Chunk {resourceId: r.id})-[:MENTIONS]->(c)
+                WITH c, r, collect(DISTINCT CASE WHEN ch IS NOT NULL THEN {
+                    content: ch.content,
+                    pageNumber: ch.pageNumber
+                } END)[0] AS bestChunk
+                WHERE bestChunk IS NOT NULL
+                RETURN c.id AS conceptId,
+                       c.name AS conceptName,
+                       coalesce(c.domain, 'General') AS domain,
+                       coalesce(c.description, '') AS description,
+                       c.masteryStatus AS masteryStatus,
+                       r.id AS resourceId,
+                       r.title AS resourceTitle,
+                       coalesce(r.topic, 'General') AS topic,
+                       bestChunk.pageNumber AS pageNumber,
+                       left(bestChunk.content, 360) AS excerpt
+                LIMIT 24
+                """)
+                .bind(filterTopic).to("topic")
+                .fetch()
+                .all();
+
+        List<String> allNames = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            String n = String.valueOf(r.get("conceptName"));
+            if (!allNames.contains(n)) allNames.add(n);
+        }
+        // Fallback distractor names if library has < 4 concepts
+        for (String fallback : List.of("Normalization", "Deadlock", "Indexing", "Semaphore", "Transactions", "Virtual Memory")) {
+            if (allNames.size() >= 8) break;
+            if (!allNames.contains(fallback)) allNames.add(fallback);
+        }
+
+        List<Map<String, Object>> flashcards = new ArrayList<>();
+        List<Map<String, Object>> quiz = new ArrayList<>();
+        Random rng = new Random(42);
+
+        for (Map<String, Object> row : rows) {
+            String conceptId = String.valueOf(row.get("conceptId"));
+            String conceptName = String.valueOf(row.get("conceptName"));
+            String domain = String.valueOf(row.get("domain"));
+            String description = String.valueOf(row.get("description"));
+            String excerpt = String.valueOf(row.get("excerpt"));
+
+            Map<String, Object> card = new LinkedHashMap<>();
+            card.put("id", conceptId);
+            card.put("front", conceptName);
+            card.put("domain", domain);
+            card.put("back", !description.isBlank() ? description : excerpt);
+            card.put("excerpt", excerpt);
+            card.put("resourceId", row.get("resourceId"));
+            card.put("resourceTitle", row.get("resourceTitle"));
+            card.put("pageNumber", row.get("pageNumber"));
+            card.put("masteryStatus", row.get("masteryStatus"));
+            flashcards.add(card);
+
+            // Build 4-option MCQ from the excerpt (masking the concept name if present)
+            String maskedPrompt = excerpt.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(conceptName) + "\\b", "_____");
+            List<String> options = new ArrayList<>();
+            options.add(conceptName);
+            List<String> pool = new ArrayList<>(allNames);
+            pool.remove(conceptName);
+            Collections.shuffle(pool, rng);
+            for (int i = 0; i < Math.min(3, pool.size()); i++) {
+                options.add(pool.get(i));
+            }
+            Collections.shuffle(options, rng);
+
+            Map<String, Object> q = new LinkedHashMap<>();
+            q.put("id", "q-" + conceptId);
+            q.put("conceptId", conceptId);
+            q.put("prompt", "Which concept best matches this passage from your notes?\n\"" + maskedPrompt + "...\"");
+            q.put("options", options);
+            q.put("answer", conceptName);
+            q.put("resourceId", row.get("resourceId"));
+            q.put("resourceTitle", row.get("resourceTitle"));
+            q.put("pageNumber", row.get("pageNumber"));
+            quiz.add(q);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("flashcards", flashcards);
+        out.put("quiz", quiz);
+        return out;
+    }
+
+    public Map<String, Object> compareNotes(String referenceId, String notesId) {
+        Collection<Map<String, Object>> refConcepts = neo4jClient.query("""
+                MATCH (r:Resource {id: $refId})-[:COVERS]->(c:Concept)
+                RETURN DISTINCT c.id AS id, c.name AS name, coalesce(c.domain, 'General') AS domain
+                ORDER BY c.name ASC
+                """).bind(referenceId).to("refId").fetch().all();
+
+        Collection<Map<String, Object>> notesConcepts = neo4jClient.query("""
+                MATCH (r:Resource {id: $notesId})-[:COVERS]->(c:Concept)
+                RETURN DISTINCT c.id AS id, c.name AS name, coalesce(c.domain, 'General') AS domain
+                ORDER BY c.name ASC
+                """).bind(notesId).to("notesId").fetch().all();
+
+        Set<String> notesIds = new HashSet<>();
+        for (Map<String, Object> c : notesConcepts) notesIds.add(String.valueOf(c.get("id")));
+
+        List<Map<String, Object>> covered = new ArrayList<>();
+        List<Map<String, Object>> missing = new ArrayList<>();
+        for (Map<String, Object> rc : refConcepts) {
+            if (notesIds.contains(String.valueOf(rc.get("id")))) {
+                covered.add(rc);
+            } else {
+                missing.add(rc);
+            }
+        }
+
+        int totalRef = refConcepts.size();
+        int coveragePct = totalRef > 0 ? (int) Math.round((covered.size() * 100.0) / totalRef) : 0;
+
+        // Check shared concepts for conflicting statements using vector divergence + DeBERTa NLI
+        Collection<Map<String, Object>> divergingPairs = neo4jClient.query("""
+                MATCH (chRef:Chunk {resourceId: $refId})-[:MENTIONS]->(c:Concept)<-[:MENTIONS]-(chNote:Chunk {resourceId: $notesId})
+                WHERE chRef.embedding IS NOT NULL AND chNote.embedding IS NOT NULL
+                WITH c, chRef, chNote, vector.similarity.cosine(chRef.embedding, chNote.embedding) AS sim
+                WHERE sim < 0.65
+                RETURN c.name AS conceptName,
+                       chRef.pageNumber AS refPage,
+                       left(chRef.content, 240) AS refSnippet,
+                       chRef.content AS refFull,
+                       chNote.pageNumber AS notesPage,
+                       left(chNote.content, 240) AS notesSnippet,
+                       chNote.content AS notesFull,
+                       round(sim * 1000.0) / 1000.0 AS similarity
+                ORDER BY sim ASC
+                LIMIT 6
+                """)
+                .bind(referenceId).to("refId")
+                .bind(notesId).to("notesId")
+                .fetch()
+                .all();
+
+        List<Map<String, Object>> contradictions = new ArrayList<>();
+        for (Map<String, Object> pair : divergingPairs) {
+            AiServiceClient.NliResponse nli = aiServiceClient.classifyNli(
+                    String.valueOf(pair.get("refFull")),
+                    String.valueOf(pair.get("notesFull"))
+            );
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("conceptName", pair.get("conceptName"));
+            item.put("refPage", pair.get("refPage"));
+            item.put("refSnippet", pair.get("refSnippet"));
+            item.put("notesPage", pair.get("notesPage"));
+            item.put("notesSnippet", pair.get("notesSnippet"));
+            item.put("similarity", pair.get("similarity"));
+            item.put("nliLabel", nli != null ? nli.label : "DIVERGENT");
+            item.put("nliConfidence", nli != null ? nli.confidence : 0.0);
+            contradictions.add(item);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("coveragePct", coveragePct);
+        result.put("coveredCount", covered.size());
+        result.put("missingCount", missing.size());
+        result.put("covered", covered);
+        result.put("missing", missing);
+        result.put("contradictions", contradictions);
+        return result;
+    }
 }
