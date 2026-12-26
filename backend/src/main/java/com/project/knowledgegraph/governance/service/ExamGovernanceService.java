@@ -95,6 +95,7 @@ public class ExamGovernanceService {
             List<Double> emb = (i < embeddings.size()) ? embeddings.get(i) : List.of();
             String unitId = "unit-" + UUID.randomUUID().toString().substring(0, 8);
             String title = unitText.length() > 90 ? unitText.substring(0, 90) + "..." : unitText;
+            String coCode = extractCoCode(unitText, i + 1);
 
             neo4jClient.query("""
                     MATCH (c:ObeCourse {id: $courseId})
@@ -102,6 +103,7 @@ public class ExamGovernanceService {
                         id: $unitId,
                         courseId: $courseId,
                         unitNumber: $num,
+                        coCode: $coCode,
                         title: $title,
                         content: $content,
                         embedding: $embedding
@@ -111,6 +113,7 @@ public class ExamGovernanceService {
                     .bind(courseId).to("courseId")
                     .bind(unitId).to("unitId")
                     .bind(i + 1).to("num")
+                    .bind(coCode).to("coCode")
                     .bind(title).to("title")
                     .bind(unitText).to("content")
                     .bind(emb).to("embedding")
@@ -206,6 +209,7 @@ public class ExamGovernanceService {
                              } END) AS coveredBy
                         RETURN u.id AS id,
                                u.unitNumber AS unitNumber,
+                               coalesce(u.coCode, 'CO' + toString(u.unitNumber)) AS coCode,
                                u.title AS title,
                                u.content AS content,
                                [x IN coveredBy WHERE x IS NOT NULL] AS coveredBy
@@ -258,9 +262,21 @@ public class ExamGovernanceService {
             enrichedConsistency.add(item);
         }
 
+        List<Map<String, Object>> materialsSummary = new ArrayList<>(
+                neo4jClient.query("""
+                        MATCH (m:ObeMaterial {courseId: $courseId})
+                        RETURN m.fileName AS fileName, m.sectionLabel AS section, count(m) AS slideCount
+                        ORDER BY m.sectionLabel ASC, m.fileName ASC
+                        """)
+                        .bind(courseId).to("courseId")
+                        .fetch()
+                        .all()
+        );
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("course", course);
         result.put("units", units);
+        result.put("materials", materialsSummary);
         result.put("coveredUnits", coveredCount);
         result.put("totalUnits", units.size());
         result.put("coveragePct", coveragePct);
@@ -291,6 +307,7 @@ public class ExamGovernanceService {
             bloomDistribution.put(lvl, 0);
         }
         Map<String, Integer> unitMarks = new LinkedHashMap<>();
+        Map<String, Integer> coMarks = new LinkedHashMap<>();
         int totalMarks = 0;
         int inSyllabusCount = 0;
         int outOfSyllabusCount = 0;
@@ -313,7 +330,10 @@ public class ExamGovernanceService {
                         WITH u, vector.similarity.cosine(u.embedding, $qEmb) AS sim
                         ORDER BY sim DESC
                         LIMIT 1
-                        RETURN u.unitNumber AS unitNumber, u.title AS unitTitle, round(sim * 1000.0) / 1000.0 AS similarity
+                        RETURN u.unitNumber AS unitNumber,
+                               coalesce(u.coCode, 'CO' + toString(u.unitNumber)) AS coCode,
+                               u.title AS unitTitle,
+                               round(sim * 1000.0) / 1000.0 AS similarity
                         """)
                         .bind(courseId).to("courseId")
                         .bind(qEmb).to("qEmb")
@@ -328,6 +348,8 @@ public class ExamGovernanceService {
                 inSyllabusCount++;
                 String uKey = "Unit " + bestUnit.get("unitNumber") + ": " + bestUnit.get("unitTitle");
                 unitMarks.merge(uKey, marks, Integer::sum);
+                String coKey = String.valueOf(bestUnit.get("coCode"));
+                coMarks.merge(coKey, marks, Integer::sum);
             } else {
                 outOfSyllabusCount++;
                 unitMarks.merge("Out-of-Syllabus", marks, Integer::sum);
@@ -365,6 +387,7 @@ public class ExamGovernanceService {
             qItem.put("status", inSyllabus ? "IN_SYLLABUS" : "OUT_OF_SYLLABUS");
             qItem.put("matchedUnit", inSyllabus ? bestUnit.get("unitTitle") : null);
             qItem.put("unitNumber", inSyllabus ? bestUnit.get("unitNumber") : null);
+            qItem.put("coCode", inSyllabus ? bestUnit.get("coCode") : null);
             qItem.put("unitSimilarity", unitSim);
             qItem.put("citations", citations);
             auditedQuestions.add(qItem);
@@ -379,6 +402,7 @@ public class ExamGovernanceService {
         summary.put("syllabusAlignmentPct", Math.round((inSyllabusCount * 100.0) / auditedQuestions.size()));
         summary.put("bloomDistribution", bloomDistribution);
         summary.put("unitMarks", unitMarks);
+        summary.put("coMarks", coMarks);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("summary", summary);
@@ -489,6 +513,14 @@ public class ExamGovernanceService {
             }
         }
         return 5;
+    }
+
+    private String extractCoCode(String unitText, int fallbackNum) {
+        Matcher m = Pattern.compile("(?i)\\b(CO\\s*\\d+)\\b").matcher(unitText);
+        if (m.find()) {
+            return m.group(1).toUpperCase(Locale.ROOT).replaceAll("\\s+", "");
+        }
+        return "CO" + fallbackNum;
     }
 
     private String classifyBloomsLevel(String q) {

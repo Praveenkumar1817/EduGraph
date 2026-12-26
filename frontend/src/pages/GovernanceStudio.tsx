@@ -11,7 +11,8 @@ import {
   Trash,
   Download,
   Lock,
-  Layers
+  Layers,
+  Printer
 } from 'lucide-react';
 
 export default function GovernanceStudio() {
@@ -378,7 +379,12 @@ export default function GovernanceStudio() {
                       <div key={u.id} className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
                         <div className="flex items-start justify-between gap-3">
                           <div>
-                            <div className="text-sm font-semibold text-white">Unit {u.unitNumber}: {u.title}</div>
+                            <div className="text-sm font-semibold text-white flex items-center gap-2">
+                              <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-bold">
+                                {u.coCode || `CO${u.unitNumber}`}
+                              </span>
+                              <span>Unit {u.unitNumber}: {u.title}</span>
+                            </div>
                             {covered && (
                               <div className="flex flex-wrap gap-1.5 mt-2">
                                 {u.coveredBy.map((cb: any, idx: number) => (
@@ -445,6 +451,17 @@ export default function GovernanceStudio() {
                       {uploadingMaterial ? 'Indexing Slides...' : 'Upload & Map to Syllabus'}
                     </button>
                   </form>
+                  {courseDetails.materials?.length > 0 && (
+                    <div className="mt-4 pt-4 border-t border-slate-800 space-y-1.5">
+                      <div className="text-xs font-semibold text-slate-400">Uploaded Faculty Materials</div>
+                      {courseDetails.materials.map((m: any, idx: number) => (
+                        <div key={idx} className="flex justify-between text-xs text-slate-300 bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-800">
+                          <span className="truncate">{m.section} • {m.fileName}</span>
+                          <span className="text-slate-500 shrink-0 ml-2">{m.slideCount} slides/pages</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -462,12 +479,20 @@ export default function GovernanceStudio() {
                   </p>
                 </div>
                 {auditResult && (
-                  <button
-                    onClick={exportAuditMarkdown}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-xs font-semibold"
-                  >
-                    <Download className="w-4 h-4" /> Export Audit & Answer Key (.md)
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={exportAuditMarkdown}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-xs font-semibold"
+                    >
+                      <Download className="w-4 h-4" /> Export Audit (.md)
+                    </button>
+                    <button
+                      onClick={() => window.print()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold"
+                    >
+                      <Printer className="w-4 h-4" /> Print Report
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -520,8 +545,21 @@ export default function GovernanceStudio() {
                     </div>
                   </div>
 
-                  {/* Bloom's & Unit Distribution */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Bloom's, CO & Unit Distribution */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
+                      <div className="text-xs font-semibold uppercase text-slate-400 mb-2">Course Outcomes (CO1–CO5)</div>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(auditResult.summary.coMarks || {}).map(([co, marks]: any) => (
+                          <span key={co} className="text-xs px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                            {co}: <strong>{marks}M</strong>
+                          </span>
+                        ))}
+                        {Object.keys(auditResult.summary.coMarks || {}).length === 0 && (
+                          <span className="text-xs text-slate-500">No COs mapped</span>
+                        )}
+                      </div>
+                    </div>
                     <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
                       <div className="text-xs font-semibold uppercase text-slate-400 mb-2">Bloom's Taxonomy Balance</div>
                       <div className="flex flex-wrap gap-2">
@@ -560,7 +598,7 @@ export default function GovernanceStudio() {
                             <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">Bloom: {q.bloomLevel}</span>
                             {q.status === 'IN_SYLLABUS' ? (
                               <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                                Unit {q.unitNumber} (sim {q.unitSimilarity})
+                                {q.coCode || `CO${q.unitNumber}`} • Unit {q.unitNumber} (sim {q.unitSimilarity})
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-semibold">
