@@ -284,7 +284,8 @@ public class ExamGovernanceService {
         return result;
     }
 
-    public Map<String, Object> auditQuestionPaper(String courseId, String examText, MultipartFile examFile) throws IOException {
+    public Map<String, Object> auditQuestionPaper(String courseId, String examText, MultipartFile examFile, Integer minHotPct) throws IOException {
+        int targetHotPct = (minHotPct != null && minHotPct >= 0 && minHotPct <= 100) ? minHotPct : 40;
         String rawExam = examText != null ? examText.trim() : "";
         String fileName = "Draft_Exam";
         if (examFile != null && !examFile.isEmpty()) {
@@ -309,6 +310,7 @@ public class ExamGovernanceService {
         Map<String, Integer> unitMarks = new LinkedHashMap<>();
         Map<String, Integer> coMarks = new LinkedHashMap<>();
         int totalMarks = 0;
+        int hotMarks = 0;
         int inSyllabusCount = 0;
         int outOfSyllabusCount = 0;
 
@@ -321,6 +323,9 @@ public class ExamGovernanceService {
             String bloom = classifyBloomsLevel(qText);
             bloomDistribution.merge(bloom, 1, Integer::sum);
             totalMarks += marks;
+            if (List.of("Apply", "Analyze", "Evaluate", "Create").contains(bloom)) {
+                hotMarks += marks;
+            }
 
             Map<String, Object> bestUnit = null;
             if (!qEmb.isEmpty()) {
@@ -393,6 +398,33 @@ public class ExamGovernanceService {
             auditedQuestions.add(qItem);
         }
 
+        int hotPct = totalMarks > 0 ? (int) Math.round((hotMarks * 100.0) / totalMarks) : 0;
+
+        Collection<Map<String, Object>> courseCoRows = neo4jClient.query("""
+                MATCH (u:ObeUnit {courseId: $courseId})
+                RETURN DISTINCT coalesce(u.coCode, 'CO' + toString(u.unitNumber)) AS coCode
+                ORDER BY coCode ASC
+                """).bind(courseId).to("courseId").fetch().all();
+
+        List<String> missingCos = new ArrayList<>();
+        for (Map<String, Object> r : courseCoRows) {
+            String co = String.valueOf(r.get("coCode"));
+            if (!coMarks.containsKey(co)) {
+                missingCos.add(co);
+            }
+        }
+
+        List<String> blueprintWarnings = new ArrayList<>();
+        if (hotPct < targetHotPct) {
+            blueprintWarnings.add("Higher-Order Thinking (Apply/Analyze/Evaluate/Create) is " + hotPct + "%, below the target " + targetHotPct + "%.");
+        }
+        if (!missingCos.isEmpty()) {
+            blueprintWarnings.add("Missing Course Outcomes with 0 marks: " + String.join(", ", missingCos) + ".");
+        }
+        if (outOfSyllabusCount > 0) {
+            blueprintWarnings.add(outOfSyllabusCount + " Out-of-Syllabus question(s) detected.");
+        }
+
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("examFileName", fileName);
         summary.put("totalQuestions", auditedQuestions.size());
@@ -400,6 +432,11 @@ public class ExamGovernanceService {
         summary.put("inSyllabusCount", inSyllabusCount);
         summary.put("outOfSyllabusCount", outOfSyllabusCount);
         summary.put("syllabusAlignmentPct", Math.round((inSyllabusCount * 100.0) / auditedQuestions.size()));
+        summary.put("hotPct", hotPct);
+        summary.put("targetHotPct", targetHotPct);
+        summary.put("missingCos", missingCos);
+        summary.put("blueprintStatus", blueprintWarnings.isEmpty() ? "PASS" : "NEEDS_REVISION");
+        summary.put("blueprintWarnings", blueprintWarnings);
         summary.put("bloomDistribution", bloomDistribution);
         summary.put("unitMarks", unitMarks);
         summary.put("coMarks", coMarks);

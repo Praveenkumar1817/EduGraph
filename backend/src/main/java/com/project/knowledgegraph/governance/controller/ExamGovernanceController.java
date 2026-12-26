@@ -62,10 +62,11 @@ public class ExamGovernanceController {
     public ResponseEntity<?> auditExam(
             @PathVariable String courseId,
             @RequestParam(value = "examText", required = false) String examText,
-            @RequestParam(value = "file", required = false) MultipartFile file
+            @RequestParam(value = "file", required = false) MultipartFile file,
+            @RequestParam(value = "minHotPct", required = false) Integer minHotPct
     ) {
         try {
-            return ResponseEntity.ok(governanceService.auditQuestionPaper(courseId, examText, file));
+            return ResponseEntity.ok(governanceService.auditQuestionPaper(courseId, examText, file, minHotPct));
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }

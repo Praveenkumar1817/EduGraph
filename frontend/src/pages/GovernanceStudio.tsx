@@ -36,6 +36,7 @@ export default function GovernanceStudio() {
 
   // Confidential exam auditor state
   const [examText, setExamText] = useState('');
+  const [minHotPct, setMinHotPct] = useState(40);
   const examFileRef = useRef<HTMLInputElement>(null);
   const [auditing, setAuditing] = useState(false);
   const [auditResult, setAuditResult] = useState<any>(null);
@@ -138,6 +139,7 @@ export default function GovernanceStudio() {
     setAuditing(true);
     try {
       const fd = new FormData();
+      fd.append('minHotPct', String(minHotPct));
       if (examText.trim()) fd.append('examText', examText);
       if (examFileRef.current?.files?.[0]) {
         fd.append('file', examFileRef.current.files[0]);
@@ -513,6 +515,17 @@ export default function GovernanceStudio() {
                       className="w-full text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-500/20 file:text-indigo-300"
                     />
                   </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label className="text-slate-400 font-semibold">Min Higher-Order % (Apply+):</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={minHotPct}
+                      onChange={(e) => setMinHotPct(Number(e.target.value))}
+                      className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-center text-white"
+                    />
+                  </div>
                   <button
                     type="submit"
                     disabled={auditing}
@@ -525,6 +538,38 @@ export default function GovernanceStudio() {
 
               {auditResult && (
                 <div className="space-y-5 pt-2">
+                  {/* Blueprint Governance Verdict */}
+                  <div className={`rounded-xl p-4 border ${
+                    auditResult.summary.blueprintStatus === 'PASS'
+                      ? 'bg-emerald-500/10 border-emerald-500/30'
+                      : 'bg-rose-500/10 border-rose-500/30'
+                  }`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <span className="font-bold text-white text-sm flex items-center gap-2">
+                        {auditResult.summary.blueprintStatus === 'PASS' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-rose-400" />
+                        )}
+                        OBE Blueprint Verdict: {auditResult.summary.blueprintStatus === 'PASS' ? 'APPROVED' : 'NEEDS REVISION'}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-300">
+                        Higher-Order Thinking (Apply+): <strong>{auditResult.summary.hotPct}%</strong> (Target: {auditResult.summary.targetHotPct}%)
+                      </span>
+                    </div>
+                    {auditResult.summary.blueprintWarnings?.length > 0 ? (
+                      <ul className="list-disc list-inside text-xs text-rose-200 space-y-1">
+                        {auditResult.summary.blueprintWarnings.map((w: string, idx: number) => (
+                          <li key={idx}>{w}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-emerald-200">
+                        All Course Outcomes covered, Higher-Order Thinking meets target, and 0 out-of-syllabus questions found.
+                      </p>
+                    )}
+                  </div>
+
                   {/* Audit KPIs */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
