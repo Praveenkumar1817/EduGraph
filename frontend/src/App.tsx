@@ -5,7 +5,8 @@ import ResourceManagement from './pages/ResourceManagement';
 import ResourceDetails from './pages/ResourceDetails';
 import InsightsPage from './pages/InsightsPage';
 import LearningPage from './pages/LearningPage';
-import { Network, FileText, Sparkles, ShieldCheck, Compass } from 'lucide-react';
+import GovernanceStudio from './pages/GovernanceStudio';
+import { Network, FileText, Sparkles, ShieldCheck, Compass, GraduationCap } from 'lucide-react';
 
 export default function App() {
   return (
@@ -48,6 +49,12 @@ export default function App() {
             >
               <Compass className="h-4 w-4" /> Study & Search
             </NavLink>
+            <NavLink 
+              to="/governance" 
+              className={({isActive}) => "flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all duration-200 " + (isActive ? 'bg-indigo-500/10 text-indigo-400' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200')}
+            >
+              <GraduationCap className="h-4 w-4" /> Exam & OBE Studio
+            </NavLink>
           </nav>
           <div className="flex items-center">
              <a href="https://github.com/Praveenkumar1817/EduGraph" target="_blank" className="flex items-center gap-2 rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-slate-700 hover:text-white">
@@ -63,6 +70,7 @@ export default function App() {
             <Route path="/resources/:id" element={<ResourceDetails />} />
             <Route path="/insights" element={<InsightsPage />} />
             <Route path="/learn" element={<LearningPage />} />
+            <Route path="/governance" element={<GovernanceStudio />} />
           </Routes>
         </main>
       </div>

@@ -14,6 +14,7 @@ public class AiServiceClient {
 
     private final String AI_SERVICE_URL = "http://localhost:8000/api/embeddings/analyze";
     private final String AI_EMBED_URL = "http://localhost:8000/api/embeddings/generate";
+    private final String AI_BATCH_EMBED_URL = "http://localhost:8000/api/embeddings/generate-batch";
     private final String AI_NLI_URL = "http://localhost:8000/api/embeddings/nli";
     private final String AI_CHUNK_URL = "http://localhost:8000/api/embeddings/chunk";
     private final RestTemplate restTemplate;
@@ -34,6 +35,29 @@ public class AiServiceClient {
 
     public static class EmbeddingResponse {
         public List<Double> embedding;
+    }
+
+    public static class BatchEmbeddingResponse {
+        public List<List<Double>> embeddings;
+    }
+
+    public List<List<Double>> generateBatchEmbeddings(List<String> texts) {
+        if (texts == null || texts.isEmpty()) return List.of();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> requestBody = Map.of("texts", texts);
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<BatchEmbeddingResponse> response = restTemplate.postForEntity(AI_BATCH_EMBED_URL, request, BatchEmbeddingResponse.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null && response.getBody().embeddings != null) {
+                return response.getBody().embeddings;
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to get batch embeddings from AI service: " + e.getMessage());
+        }
+        return List.of();
     }
 
     public static class NliResponse {
