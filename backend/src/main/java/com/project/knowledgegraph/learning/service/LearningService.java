@@ -487,7 +487,9 @@ public class LearningService {
             String conceptName = String.valueOf(row.get("conceptName"));
             String domain = String.valueOf(row.get("domain"));
             String description = String.valueOf(row.get("description"));
-            String excerpt = String.valueOf(row.get("excerpt"));
+            String rawExcerpt = String.valueOf(row.get("excerpt")).replaceAll("\\s+", " ").trim();
+            // Trim to last complete sentence or word boundary for cleaner reading
+            String excerpt = rawExcerpt.length() > 300 ? rawExcerpt.substring(0, 300).replaceAll("\\s+\\S*$", "") : rawExcerpt;
 
             Map<String, Object> card = new LinkedHashMap<>();
             card.put("id", conceptId);

@@ -165,6 +165,43 @@ export default function GovernanceStudio() {
     }
   };
 
+  const handleLoadSampleDemo = async () => {
+    setCreatingCourse(true);
+    try {
+      const fd = new FormData();
+      fd.append('courseName', 'Operating Systems');
+      fd.append('courseCode', 'CS301');
+      fd.append(
+        'syllabusText',
+        'Unit 1: Process Management, Threads, CPU Scheduling\nUnit 2: Process Synchronization, Mutex, Semaphores\nUnit 3: Deadlocks, Prevention, Bankers Algorithm'
+      );
+      const res = await axios.post('/api/governance/syllabus', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      const cid = res.data?.course?.id;
+      await loadCourses(cid);
+      if (cid) {
+        await loadDetails(cid);
+        const sampleExam =
+          'Q1. Explain process state transitions and CPU scheduling. [5 Marks]\n' +
+          'Q2. Apply Bankers Algorithm to check deadlock safety. [10 Marks]\n' +
+          'Q3. Design a neural network backpropagation loop in PyTorch. [10 Marks]';
+        setExamText(sampleExam);
+        const examFd = new FormData();
+        examFd.append('examText', sampleExam);
+        const auditRes = await axios.post(`/api/governance/courses/${cid}/audit-exam`, examFd, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        setAuditResult(auditRes.data);
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Failed to load sample OBE demo.');
+    } finally {
+      setCreatingCourse(false);
+    }
+  };
+
   const exportAuditMarkdown = () => {
     if (!auditResult) return;
     const s = auditResult.summary;
@@ -306,6 +343,13 @@ export default function GovernanceStudio() {
               className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
             >
               + Create Course Syllabus
+            </button>
+            <button
+              onClick={handleLoadSampleDemo}
+              disabled={creatingCourse}
+              className="ml-3 px-5 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-sm font-semibold"
+            >
+              {creatingCourse ? 'Loading...' : 'Load Sample CS301 Demo'}
             </button>
           </div>
         )}

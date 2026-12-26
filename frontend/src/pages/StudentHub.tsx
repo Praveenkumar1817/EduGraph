@@ -37,6 +37,7 @@ export default function StudentHub() {
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [quizScore, setQuizScore] = useState(0);
   const [quizAnswered, setQuizAnswered] = useState(0);
+  const [quizFinished, setQuizFinished] = useState(false);
 
   // Check My Notes state
   const [refId, setRefId] = useState('');
@@ -81,6 +82,7 @@ export default function StudentHub() {
       setSelectedOption(null);
       setQuizScore(0);
       setQuizAnswered(0);
+      setQuizFinished(false);
     } catch (err) {
       console.error(err);
     }
@@ -199,6 +201,12 @@ export default function StudentHub() {
               <div className="text-lg font-bold text-emerald-400">{avgReadiness}%</div>
               <div className="text-[11px] text-slate-400">Readiness</div>
             </div>
+            <Link
+              to="/resources"
+              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shadow-lg shadow-indigo-500/20"
+            >
+              + Add Material
+            </Link>
           </div>
         </div>
 
@@ -273,6 +281,12 @@ export default function StudentHub() {
               </div>
             ) : studyMode === 'cards' && currentCard ? (
               <div className="max-w-2xl mx-auto space-y-4">
+                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-500 transition-all duration-300"
+                    style={{ width: `${Math.round(((cardIndex + 1) / flashcards.length) * 100)}%` }}
+                  />
+                </div>
                 <div
                   onClick={() => setFlipped(!flipped)}
                   className="cursor-pointer min-h-[260px] bg-slate-900/80 border border-slate-700/80 hover:border-indigo-500/60 rounded-2xl p-8 flex flex-col justify-between transition-all shadow-xl"
@@ -346,6 +360,29 @@ export default function StudentHub() {
                   </div>
                 </div>
               </div>
+            ) : quizFinished ? (
+              <div className="max-w-xl mx-auto bg-slate-900/70 border border-slate-800 rounded-2xl p-8 text-center space-y-4">
+                <Award className="w-12 h-12 text-emerald-400 mx-auto" />
+                <h3 className="text-2xl font-bold text-white">Quiz Complete!</h3>
+                <div className="text-4xl font-bold text-indigo-400">
+                  {quizQuestions.length > 0 ? Math.round((quizScore / quizQuestions.length) * 100) : 0}%
+                </div>
+                <p className="text-sm text-slate-400">
+                  You answered <strong className="text-white">{quizScore}</strong> out of <strong className="text-white">{quizQuestions.length}</strong> correctly. Your Mastery &amp; Recommendations have been updated!
+                </p>
+                <button
+                  onClick={() => {
+                    setQuizIndex(0);
+                    setSelectedOption(null);
+                    setQuizScore(0);
+                    setQuizAnswered(0);
+                    setQuizFinished(false);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
+                >
+                  Restart Quiz
+                </button>
+              </div>
             ) : currentQuiz ? (
               <div className="max-w-2xl mx-auto bg-slate-900/70 border border-slate-800 rounded-2xl p-6 space-y-5">
                 <div className="flex items-center justify-between text-xs text-slate-400">
@@ -381,12 +418,19 @@ export default function StudentHub() {
                     <Link to={`/resources/${currentQuiz.resourceId}`} className="text-indigo-400 hover:underline font-semibold">
                       View Source: {currentQuiz.resourceTitle} (Page {currentQuiz.pageNumber})
                     </Link>
-                    {quizIndex < quizQuestions.length - 1 && (
+                    {quizIndex < quizQuestions.length - 1 ? (
                       <button
                         onClick={() => { setQuizIndex(quizIndex + 1); setSelectedOption(null); }}
                         className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
                       >
                         Next Question
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => setQuizFinished(true)}
+                        className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                      >
+                        Finish Quiz
                       </button>
                     )}
                   </div>
