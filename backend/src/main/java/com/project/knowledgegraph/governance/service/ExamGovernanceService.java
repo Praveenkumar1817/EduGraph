@@ -164,6 +164,7 @@ public class ExamGovernanceService {
                     WHERE size(u.embedding) > 0 AND size($embedding) > 0
                     WITH m, u, vector.similarity.cosine(u.embedding, $embedding) AS sim
                     WHERE sim > 0.35
+                    WITH m, u, sim
                     ORDER BY sim DESC
                     LIMIT 2
                     MERGE (m)-[rel:COVERS_UNIT]->(u)
@@ -231,11 +232,12 @@ public class ExamGovernanceService {
                           AND size(m1.embedding) > 0 AND size(m2.embedding) > 0
                         WITH u, m1, m2, vector.similarity.cosine(m1.embedding, m2.embedding) AS sim
                         WHERE sim < 0.72
+                        WITH u, m1, m2, sim
                         RETURN u.title AS unitTitle,
                                m1.id AS matAId, m1.sectionLabel AS sectionA, m1.fileName AS fileA, m1.pageNumber AS pageA, left(m1.content, 260) AS snippetA, m1.content AS fullA,
                                m2.id AS matBId, m2.sectionLabel AS sectionB, m2.fileName AS fileB, m2.pageNumber AS pageB, left(m2.content, 260) AS snippetB, m2.content AS fullB,
                                round(sim * 1000.0) / 1000.0 AS similarity
-                        ORDER BY sim ASC
+                        ORDER BY similarity ASC
                         LIMIT 10
                         """)
                         .bind(courseId).to("courseId")
@@ -339,6 +341,7 @@ public class ExamGovernanceService {
                                 WHERE size(m.embedding) > 0
                                 WITH m, vector.similarity.cosine(m.embedding, $qEmb) AS sim
                                 WHERE sim > 0.35
+                                WITH m, sim
                                 ORDER BY sim DESC
                                 LIMIT 2
                                 RETURN m.fileName AS fileName,
