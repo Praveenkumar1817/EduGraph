@@ -323,7 +323,7 @@ public class ExamGovernanceService {
             }
 
             double unitSim = bestUnit != null && bestUnit.get("similarity") instanceof Number n ? n.doubleValue() : 0.0;
-            boolean inSyllabus = unitSim >= 0.56;
+            boolean inSyllabus = unitSim >= 0.86;
             if (inSyllabus) {
                 inSyllabusCount++;
                 String uKey = "Unit " + bestUnit.get("unitNumber") + ": " + bestUnit.get("unitTitle");
