@@ -445,7 +445,9 @@ public class LearningService {
         Collection<Map<String, Object>> rows = neo4jClient.query("""
                 MATCH (r:Resource)-[:COVERS]->(c:Concept)
                 WHERE $topic IS NULL OR coalesce(r.topic, 'General') = $topic
-                OPTIONAL MATCH (ch:Chunk {resourceId: r.id})-[:MENTIONS]->(c)
+                OPTIONAL MATCH (ch:Chunk {resourceId: r.id})-[rel:MENTIONS]->(c)
+                WITH c, r, ch, coalesce(rel.similarity, 0.5) AS sim
+                ORDER BY sim DESC
                 WITH c, r, collect(DISTINCT CASE WHEN ch IS NOT NULL THEN {
                     content: ch.content,
                     pageNumber: ch.pageNumber
@@ -460,77 +462,130 @@ public class LearningService {
                        r.title AS resourceTitle,
                        coalesce(r.topic, 'General') AS topic,
                        bestChunk.pageNumber AS pageNumber,
-                       left(bestChunk.content, 360) AS excerpt
+                       bestChunk.content AS rawContent
                 LIMIT 24
                 """)
                 .bind(filterTopic).to("topic")
                 .fetch()
                 .all();
 
+        Map<String, List<String>> namesByDomain = new HashMap<>();
         List<String> allNames = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             String n = String.valueOf(r.get("conceptName"));
+            String dom = String.valueOf(r.get("domain"));
             if (!allNames.contains(n)) allNames.add(n);
+            namesByDomain.computeIfAbsent(dom, k -> new ArrayList<>());
+            if (!namesByDomain.get(dom).contains(n)) namesByDomain.get(dom).add(n);
         }
-        // Fallback distractor names if library has < 4 concepts
-        for (String fallback : List.of("Normalization", "Deadlock", "Indexing", "Semaphore", "Transactions", "Virtual Memory")) {
-            if (allNames.size() >= 8) break;
+        for (String fallback : List.of("Normalization", "Deadlock", "Indexing", "Semaphore", "Transactions", "Virtual Memory", "Subquery", "Mutex")) {
+            if (allNames.size() >= 10) break;
             if (!allNames.contains(fallback)) allNames.add(fallback);
         }
 
         List<Map<String, Object>> flashcards = new ArrayList<>();
         List<Map<String, Object>> quiz = new ArrayList<>();
         Random rng = new Random(42);
+        int idx = 0;
 
         for (Map<String, Object> row : rows) {
             String conceptId = String.valueOf(row.get("conceptId"));
             String conceptName = String.valueOf(row.get("conceptName"));
             String domain = String.valueOf(row.get("domain"));
-            String description = String.valueOf(row.get("description"));
-            String rawExcerpt = String.valueOf(row.get("excerpt")).replaceAll("\\s+", " ").trim();
-            // Trim to last complete sentence or word boundary for cleaner reading
-            String excerpt = rawExcerpt.length() > 300 ? rawExcerpt.substring(0, 300).replaceAll("\\s+\\S*$", "") : rawExcerpt;
+            String description = String.valueOf(row.get("description")).trim();
+            String cleanedExcerpt = cleanStudyExcerpt(String.valueOf(row.get("rawContent")), conceptName);
 
             Map<String, Object> card = new LinkedHashMap<>();
             card.put("id", conceptId);
             card.put("front", conceptName);
             card.put("domain", domain);
-            card.put("back", !description.isBlank() ? description : excerpt);
-            card.put("excerpt", excerpt);
+            card.put("back", !description.isBlank() ? description : cleanedExcerpt);
+            card.put("excerpt", cleanedExcerpt);
             card.put("resourceId", row.get("resourceId"));
             card.put("resourceTitle", row.get("resourceTitle"));
             card.put("pageNumber", row.get("pageNumber"));
             card.put("masteryStatus", row.get("masteryStatus"));
             flashcards.add(card);
 
-            // Build 4-option MCQ from the excerpt (masking the concept name if present)
-            String maskedPrompt = excerpt.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(conceptName) + "\\b", "_____");
+            // Pick same-domain distractors first so MCQs are genuinely challenging
+            List<String> domainPool = new ArrayList<>(namesByDomain.getOrDefault(domain, List.of()));
+            domainPool.remove(conceptName);
+            List<String> otherPool = new ArrayList<>(allNames);
+            otherPool.remove(conceptName);
+            otherPool.removeAll(domainPool);
+            Collections.shuffle(domainPool, rng);
+            Collections.shuffle(otherPool, rng);
+
             List<String> options = new ArrayList<>();
             options.add(conceptName);
-            List<String> pool = new ArrayList<>(allNames);
-            pool.remove(conceptName);
-            Collections.shuffle(pool, rng);
-            for (int i = 0; i < Math.min(3, pool.size()); i++) {
-                options.add(pool.get(i));
+            for (String d : domainPool) {
+                if (options.size() >= 4) break;
+                options.add(d);
+            }
+            for (String d : otherPool) {
+                if (options.size() >= 4) break;
+                options.add(d);
             }
             Collections.shuffle(options, rng);
+
+            String prompt;
+            if (!description.isBlank() && (idx % 2 == 0 || cleanedExcerpt.length() < 40)) {
+                String maskedDesc = description.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(conceptName) + "\\b", "_____");
+                prompt = "Which " + domain + " concept is defined as:\n\"" + maskedDesc + "\"";
+            } else {
+                String maskedEx = cleanedExcerpt.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(conceptName) + "\\b", "_____");
+                prompt = "From " + row.get("resourceTitle") + " (Page " + row.get("pageNumber") + "), which " + domain + " concept does this apply to?\n\"" + maskedEx + "\"";
+            }
 
             Map<String, Object> q = new LinkedHashMap<>();
             q.put("id", "q-" + conceptId);
             q.put("conceptId", conceptId);
-            q.put("prompt", "Which concept best matches this passage from your notes?\n\"" + maskedPrompt + "...\"");
+            q.put("prompt", prompt);
             q.put("options", options);
             q.put("answer", conceptName);
             q.put("resourceId", row.get("resourceId"));
             q.put("resourceTitle", row.get("resourceTitle"));
             q.put("pageNumber", row.get("pageNumber"));
             quiz.add(q);
+            idx++;
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("flashcards", flashcards);
         out.put("quiz", quiz);
         return out;
+    }
+
+    private String cleanStudyExcerpt(String raw, String conceptName) {
+        if (raw == null) return "";
+        String cleaned = raw
+                // Strip URLs, @handles, spaced watermarks, and non-ASCII emoji symbols
+                .replaceAll("(?i)https?://\\S+", " ")
+                .replaceAll("(?i)www\\.\\S+", " ")
+                .replaceAll("(?i)ww\\s*w\\.[a-z0-9\\s.]+com", " ")
+                .replaceAll("@[A-Za-z0-9_]+", " ")
+                .replaceAll("[^\\x20-\\x7E]", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+
+        // Pick the best 1-2 sentences (preferring ones that mention the concept or have real prose)
+        String[] sentences = cleaned.split("(?<=[.!?])\\s+");
+        StringBuilder chosen = new StringBuilder();
+        for (String s : sentences) {
+            String st = s.trim();
+            if (st.length() < 25) continue;
+            if (st.toLowerCase(Locale.ROOT).contains(conceptName.toLowerCase(Locale.ROOT)) || chosen.length() == 0) {
+                if (chosen.length() + st.length() > 260 && chosen.length() > 0) break;
+                if (chosen.length() > 0) chosen.append(" ");
+                chosen.append(st);
+                if (chosen.length() >= 180) break;
+            }
+        }
+        String res = chosen.length() > 0 ? chosen.toString() : cleaned;
+        if (res.length() > 260) {
+            res = res.substring(0, 260).replaceAll("\\s+\\S*$", "") + "...";
+        }
+        return res;
     }
 
     public Map<String, Object> compareNotes(String referenceId, String notesId) {
