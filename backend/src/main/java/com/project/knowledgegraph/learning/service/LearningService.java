@@ -124,32 +124,47 @@ public class LearningService {
     }
 
     public Map<String, Object> hybridSearch(String queryText) {
+        return hybridSearch(queryText, null);
+    }
+
+    public Map<String, Object> hybridSearch(String queryText, String topic) {
+        String topicFilter = (topic == null || topic.trim().isEmpty() || "ALL".equalsIgnoreCase(topic.trim()))
+                ? ""
+                : topic.trim();
+
         List<Double> queryEmbedding = aiServiceClient.generateEmbedding(queryText);
         if (queryEmbedding == null || queryEmbedding.isEmpty()) {
-            return Map.of(
-                    "query", queryText,
-                    "answer", "AI service is unavailable to process this query.",
-                    "grounded", false,
-                    "confidence", 0.0,
-                    "citations", List.of(),
-                    "results", List.of(),
-                    "relatedConcepts", List.of()
-            );
+            Map<String, Object> emptyRes = new LinkedHashMap<>();
+            emptyRes.put("query", queryText);
+            emptyRes.put("answer", "AI service is unavailable to process this query.");
+            emptyRes.put("keyPoints", List.of());
+            emptyRes.put("grounded", false);
+            emptyRes.put("nliVerified", false);
+            emptyRes.put("nliScore", 0.0);
+            emptyRes.put("confidence", 0.0);
+            emptyRes.put("citations", List.of());
+            emptyRes.put("followUpQuestions", List.of());
+            emptyRes.put("results", List.of());
+            emptyRes.put("relatedConcepts", List.of());
+            return emptyRes;
         }
 
         List<String> queryTokens = extractQueryTokens(queryText);
         String lowerQuery = queryText.toLowerCase();
 
-        // 1. Vector retrieval (top 20 candidates)
+        // 1. Vector retrieval (top 20 candidates, optionally scoped by topic)
         List<Map<String, Object>> vectorCandidates = new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (ch:Chunk)
                         WHERE ch.embedding IS NOT NULL
                         WITH ch, vector.similarity.cosine($embedding, ch.embedding) AS semScore
                         WHERE semScore > 0.25
+                        OPTIONAL MATCH (r:Resource {id: ch.resourceId})
+                        WHERE $topic = '' OR coalesce(r.topic, 'General') = $topic
+                        WITH ch, semScore, r
+                        WHERE $topic = '' OR r IS NOT NULL
                         ORDER BY semScore DESC
                         LIMIT 20
-                        OPTIONAL MATCH (r:Resource {id: ch.resourceId})
                         OPTIONAL MATCH (ch)-[:MENTIONS]->(c:Concept)
                         RETURN ch.id AS chunkId,
                                ch.content AS content,
@@ -162,6 +177,7 @@ public class LearningService {
                                collect(DISTINCT c.name) AS concepts
                         """)
                         .bind(queryEmbedding).to("embedding")
+                        .bind(topicFilter).to("topic")
                         .fetch()
                         .all()
         );
@@ -170,11 +186,14 @@ public class LearningService {
         List<Map<String, Object>> lexicalCandidates = queryTokens.isEmpty() ? List.of() : new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (ch:Chunk)
+                        OPTIONAL MATCH (r:Resource {id: ch.resourceId})
+                        WHERE $topic = '' OR coalesce(r.topic, 'General') = $topic
+                        WITH ch, r
+                        WHERE $topic = '' OR r IS NOT NULL
                         OPTIONAL MATCH (ch)-[:MENTIONS]->(c:Concept)
-                        WITH ch, collect(DISTINCT c.name) AS concepts
+                        WITH ch, r, collect(DISTINCT c.name) AS concepts
                         WHERE any(tok IN $tokens WHERE toLower(coalesce(ch.content, '')) CONTAINS tok
                                OR any(cn IN concepts WHERE toLower(cn) CONTAINS tok))
-                        OPTIONAL MATCH (r:Resource {id: ch.resourceId})
                         RETURN ch.id AS chunkId,
                                ch.content AS content,
                                ch.pageNumber AS pageNumber,
@@ -190,6 +209,7 @@ public class LearningService {
                         """)
                         .bind(queryTokens).to("tokens")
                         .bind(queryEmbedding).to("embedding")
+                        .bind(topicFilter).to("topic")
                         .fetch()
                         .all()
         );
@@ -256,16 +276,36 @@ public class LearningService {
                         .all()
         );
 
-        // 5. Synthesize strictly grounded, cited answer
+        // 5. Synthesize strictly grounded, NLI-verified cited answer
         Map<String, Object> synthesized = aiServiceClient.answerQuery(queryText, chunks);
+
+        // 6. Generate graph-guided follow-up questions
+        List<String> followUpQuestions = new ArrayList<>();
+        for (Map<String, Object> rc : relatedConcepts) {
+            if (followUpQuestions.size() >= 3) break;
+            String cname = String.valueOf(rc.getOrDefault("name", "")).trim();
+            if (cname.isEmpty()) continue;
+            @SuppressWarnings("unchecked")
+            List<String> neighbors = (List<String>) rc.getOrDefault("neighbors", List.of());
+            if (neighbors != null && !neighbors.isEmpty()) {
+                followUpQuestions.add("How does " + cname + " relate to " + neighbors.get(0) + "?");
+            } else {
+                followUpQuestions.add("Explain " + cname + " with examples from my notes");
+            }
+        }
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("query", queryText);
+        response.put("topic", topicFilter);
         response.put("results", chunks);
         response.put("relatedConcepts", relatedConcepts);
+        response.put("followUpQuestions", followUpQuestions);
         if (synthesized != null) {
             response.put("answer", synthesized.getOrDefault("answer", ""));
+            response.put("keyPoints", synthesized.getOrDefault("keyPoints", List.of()));
             response.put("grounded", synthesized.getOrDefault("grounded", false));
+            response.put("nliVerified", synthesized.getOrDefault("nliVerified", false));
+            response.put("nliScore", synthesized.getOrDefault("nliScore", 0.0));
             response.put("confidence", synthesized.getOrDefault("confidence", 0.0));
             response.put("answerMode", synthesized.getOrDefault("mode", "extractive-grounded"));
             response.put("citations", synthesized.getOrDefault("citations", List.of()));
@@ -273,7 +313,10 @@ public class LearningService {
             response.put("answer", chunks.isEmpty()
                     ? "No matching passages found in your uploaded materials."
                     : "Retrieved matching passages below.");
+            response.put("keyPoints", List.of());
             response.put("grounded", !chunks.isEmpty());
+            response.put("nliVerified", false);
+            response.put("nliScore", 0.0);
             response.put("confidence", chunks.isEmpty() ? 0.0 : chunks.get(0).get("score"));
             response.put("answerMode", "fallback");
             response.put("citations", List.of());

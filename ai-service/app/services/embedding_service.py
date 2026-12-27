@@ -210,32 +210,41 @@ class EmbeddingService:
                     break
         return filtered
 
-    def classify_nli(self, text_a: str, text_b: str) -> dict:
-        """Classify pair of claims as CONTRADICTION, ENTAILMENT, or NEUTRAL using local CrossEncoder."""
-        if not text_a or not text_a.strip() or not text_b or not text_b.strip():
-            raise ValueError("Both text_a and text_b must be non-empty")
-
+    def _ensure_nli_model(self):
         if self.nli_model is None:
             logger.info("Lazy-loading local NLI model: cross-encoder/nli-deberta-v3-xsmall")
             self.nli_model = CrossEncoder("cross-encoder/nli-deberta-v3-xsmall")
 
-        raw_scores = self.nli_model.predict([(text_a[:512], text_b[:512])])[0]
-        # Softmax over [contradiction, entailment, neutral]
-        import math
-        exps = [math.exp(float(s)) for s in raw_scores]
-        total = sum(exps)
-        probs = [e / total for e in exps]
+    def _batch_nli(self, pairs: List[tuple]) -> List[dict]:
+        """Run NLI classification on a batch of (premise, hypothesis) pairs."""
+        if not pairs:
+            return []
+        self._ensure_nli_model()
+        trimmed = [(a[:512], b[:512]) for a, b in pairs]
+        raw_batch = self.nli_model.predict(trimmed)
         labels = ["CONTRADICTION", "ENTAILMENT", "NEUTRAL"]
-        best_idx = max(range(len(probs)), key=lambda i: probs[i])
-        return {
-            "label": labels[best_idx],
-            "confidence": round(probs[best_idx], 4),
-            "scores": {
-                "CONTRADICTION": round(probs[0], 4),
-                "ENTAILMENT": round(probs[1], 4),
-                "NEUTRAL": round(probs[2], 4),
-            }
-        }
+        results = []
+        for raw_scores in raw_batch:
+            exps = [math.exp(float(s)) for s in raw_scores]
+            total = sum(exps) or 1.0
+            probs = [e / total for e in exps]
+            best_idx = max(range(len(probs)), key=lambda i: probs[i])
+            results.append({
+                "label": labels[best_idx],
+                "confidence": round(probs[best_idx], 4),
+                "scores": {
+                    "CONTRADICTION": round(probs[0], 4),
+                    "ENTAILMENT": round(probs[1], 4),
+                    "NEUTRAL": round(probs[2], 4),
+                }
+            })
+        return results
+
+    def classify_nli(self, text_a: str, text_b: str) -> dict:
+        """Classify pair of claims as CONTRADICTION, ENTAILMENT, or NEUTRAL using local CrossEncoder."""
+        if not text_a or not text_a.strip() or not text_b or not text_b.strip():
+            raise ValueError("Both text_a and text_b must be non-empty")
+        return self._batch_nli([(text_a, text_b)])[0]
 
     def _split_into_structural_units(self, text: str, max_words: int) -> List[str]:
         """Split text by paragraphs first, then sentence boundaries for oversized blocks."""
@@ -453,31 +462,59 @@ class EmbeddingService:
             }
             for i, p in enumerate(passages[:5], start=1)
         ]
-        llm_answer = self._synthesize_with_ollama(query, numbered_for_llm)
+        # Extractive grounded answer (100% verbatim from sources, zero hallucination)
+        key_points = [f"{s['sentence']} [{s['index']}]" for s in selected]
+        direct_answer = key_points[0] if key_points else ""
+
+        nli_verified = False
+        nli_score = 0.0
+        final_mode = "extractive-grounded"
+
         if llm_answer:
             if "not covered in your uploaded materials" in llm_answer.lower():
                 return {
                     "answer": "Your uploaded materials do not contain a clear, grounded answer to this question.",
+                    "keyPoints": [],
                     "grounded": False,
+                    "nliVerified": False,
+                    "nliScore": 0.0,
                     "confidence": round(best["combinedScore"], 3),
                     "mode": "ollama-abstained",
                     "citations": []
                 }
-            return {
-                "answer": llm_answer,
-                "grounded": True,
-                "confidence": round(min(0.99, best["combinedScore"] * 1.15), 3),
-                "mode": "ollama-rag",
-                "citations": citations
-            }
+            # Verify Ollama answer against top retrieved passages with NLI to prevent hallucinations
+            try:
+                premise = " ".join(p.get("content", "")[:350] for p in passages[:2])
+                nli_res = self._batch_nli([(premise, llm_answer)])[0]
+                entail = nli_res["scores"]["ENTAILMENT"]
+                contra = nli_res["scores"]["CONTRADICTION"]
+                if contra < 0.35 and entail >= 0.30:
+                    direct_answer = llm_answer
+                    nli_verified = True
+                    nli_score = round(entail, 3)
+                    final_mode = "ollama-nli-verified"
+            except Exception:
+                direct_answer = llm_answer
+                final_mode = "ollama-rag"
+        else:
+            # Verify top extractive sentence against its source passage via NLI
+            try:
+                top_src = next((p.get("content", "") for p in passages if p.get("chunkId") == selected[0]["chunkId"]), "")
+                if top_src:
+                    nli_res = self._batch_nli([(top_src, selected[0]["sentence"])])[0]
+                    nli_score = round(nli_res["scores"]["ENTAILMENT"], 3)
+                    nli_verified = nli_res["scores"]["CONTRADICTION"] < 0.30
+            except Exception:
+                pass
 
-        # Extractive grounded answer (100% verbatim from sources, zero hallucination)
-        extractive_parts = [f"{s['sentence']} [{s['index']}]" for s in selected]
         return {
-            "answer": " ".join(extractive_parts),
+            "answer": direct_answer,
+            "keyPoints": key_points,
             "grounded": True,
+            "nliVerified": nli_verified,
+            "nliScore": nli_score,
             "confidence": round(min(0.99, best["combinedScore"] * 1.15), 3),
-            "mode": "extractive-grounded",
+            "mode": final_mode,
             "citations": citations
         }
 

@@ -90,18 +90,40 @@ export default function LearningPage() {
     fetchPath();
   }, [selectedConceptId]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!query.trim()) return;
+  const runSearch = async (qText: string) => {
+    const trimmed = qText.trim();
+    if (!trimmed) return;
+    setQuery(trimmed);
     setSearching(true);
     try {
-      const res = await axios.get('/api/learning/search', { params: { q: query.trim() } });
+      const res = await axios.get('/api/learning/search', { params: { q: trimmed } });
       setSearchResults(res.data);
     } catch (err) {
       console.error(err);
     } finally {
       setSearching(false);
     }
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    runSearch(query);
+  };
+
+  const highlightText = (text: string, q: string) => {
+    const tokens = (q || '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+    if (!tokens.length) return text;
+    const regex = new RegExp(`(${tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    return text.split(regex).map((part, i) =>
+      tokens.includes(part.toLowerCase()) ? (
+        <mark key={i} className="bg-indigo-500/30 text-indigo-100 rounded px-0.5">{part}</mark>
+      ) : (
+        part
+      )
+    );
   };
 
   const handleExportPathMarkdown = () => {
@@ -183,9 +205,16 @@ export default function LearningPage() {
               {searchResults.answer && (
                 <div className={`rounded-xl p-4 border ${searchResults.grounded ? 'bg-indigo-950/35 border-indigo-500/35' : 'bg-amber-950/25 border-amber-500/30'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${searchResults.grounded ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
-                      {searchResults.grounded ? 'Grounded Answer' : 'Not Covered in Notes'}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${searchResults.grounded ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
+                        {searchResults.grounded ? 'Grounded Answer' : 'Not Covered in Notes'}
+                      </span>
+                      {searchResults.nliVerified && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                          NLI Verified {searchResults.nliScore > 0 ? `• ${Math.round(searchResults.nliScore * 100)}%` : ''}
+                        </span>
+                      )}
+                    </div>
                     {typeof searchResults.confidence === 'number' && searchResults.confidence > 0 && (
                       <span className="text-xs text-slate-400">
                         Confidence: <strong className="text-slate-200">{Math.round(searchResults.confidence * 100)}%</strong>
@@ -193,6 +222,13 @@ export default function LearningPage() {
                     )}
                   </div>
                   <p className="text-sm text-slate-100 leading-relaxed">{searchResults.answer}</p>
+                  {searchResults.keyPoints?.length > 1 && (
+                    <ul className="mt-2.5 space-y-1.5 pl-4 list-disc text-xs text-slate-300">
+                      {searchResults.keyPoints.slice(0, 3).map((kp: string, kIdx: number) => (
+                        <li key={kIdx}>{kp}</li>
+                      ))}
+                    </ul>
+                  )}
                   {searchResults.citations?.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-800/70">
                       {searchResults.citations.map((cit: any) => (
@@ -203,6 +239,21 @@ export default function LearningPage() {
                         >
                           [{cit.index}] {cit.resourceTitle} • p.{cit.pageNumber}
                         </Link>
+                      ))}
+                    </div>
+                  )}
+                  {searchResults.followUpQuestions?.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-slate-800/70">
+                      <span className="text-[11px] text-slate-400 mr-1">Follow-up:</span>
+                      {searchResults.followUpQuestions.map((fq: string, fIdx: number) => (
+                        <button
+                          key={fIdx}
+                          type="button"
+                          onClick={() => runSearch(fq)}
+                          className="text-xs px-2.5 py-1 rounded-full bg-slate-900/90 border border-slate-700 text-slate-300 hover:border-indigo-400 hover:text-white transition-colors"
+                        >
+                          {fq}
+                        </button>
                       ))}
                     </div>
                   )}
@@ -241,7 +292,7 @@ export default function LearningPage() {
                             Score: {r.score}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-300 leading-relaxed line-clamp-5 mb-3">{r.content}</p>
+                        <p className="text-xs text-slate-300 leading-relaxed line-clamp-5 mb-3">{highlightText(r.content, searchResults.query)}</p>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/60 text-xs text-slate-500">
                         <span>{r.topic} • Page {r.pageNumber}</span>

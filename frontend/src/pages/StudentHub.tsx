@@ -47,6 +47,7 @@ export default function StudentHub() {
 
   // Ask Your Notes state
   const [question, setQuestion] = useState('');
+  const [askTopic, setAskTopic] = useState('ALL');
   const [searching, setSearching] = useState(false);
   const [searchResult, setSearchResult] = useState<any>(null);
 
@@ -152,18 +153,42 @@ export default function StudentHub() {
     }
   };
 
-  const handleAsk = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!question.trim()) return;
+  const runAskQuery = async (qText: string) => {
+    const trimmed = qText.trim();
+    if (!trimmed) return;
+    setQuestion(trimmed);
     setSearching(true);
     try {
-      const res = await axios.get('/api/learning/search', { params: { q: question.trim() } });
+      const res = await axios.get('/api/learning/search', {
+        params: { q: trimmed, topic: askTopic !== 'ALL' ? askTopic : undefined }
+      });
       setSearchResult(res.data);
     } catch (err) {
       console.error(err);
     } finally {
       setSearching(false);
     }
+  };
+
+  const handleAsk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    runAskQuery(question);
+  };
+
+  const highlightText = (text: string, q: string) => {
+    const tokens = (q || '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+    if (!tokens.length) return text;
+    const regex = new RegExp(`(${tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    return text.split(regex).map((part, i) =>
+      tokens.includes(part.toLowerCase()) ? (
+        <mark key={i} className="bg-indigo-500/30 text-indigo-100 rounded px-0.5">{part}</mark>
+      ) : (
+        part
+      )
+    );
   };
 
   const topics = Array.from(new Set(resources.map((r: any) => r.topic || 'General'))).sort();
@@ -564,7 +589,17 @@ export default function StudentHub() {
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <Search className="w-5 h-5 text-sky-400" /> Ask Your Notes
               </h2>
-              <form onSubmit={handleAsk} className="flex gap-2">
+              <form onSubmit={handleAsk} className="flex flex-col sm:flex-row gap-2">
+                <select
+                  value={askTopic}
+                  onChange={(e) => setAskTopic(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="ALL">All Topics</option>
+                  {topics.map((t: string) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={question}
@@ -585,9 +620,16 @@ export default function StudentHub() {
                   {searchResult.answer && (
                     <div className={`rounded-xl p-4 border ${searchResult.grounded ? 'bg-indigo-950/35 border-indigo-500/35' : 'bg-amber-950/25 border-amber-500/30'}`}>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${searchResult.grounded ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
-                          {searchResult.grounded ? 'Grounded Answer' : 'Not Covered in Notes'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${searchResult.grounded ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
+                            {searchResult.grounded ? 'Grounded Answer' : 'Not Covered in Notes'}
+                          </span>
+                          {searchResult.nliVerified && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                              NLI Verified {searchResult.nliScore > 0 ? `• ${Math.round(searchResult.nliScore * 100)}%` : ''}
+                            </span>
+                          )}
+                        </div>
                         {typeof searchResult.confidence === 'number' && searchResult.confidence > 0 && (
                           <span className="text-xs text-slate-400">
                             Confidence: <strong className="text-slate-200">{Math.round(searchResult.confidence * 100)}%</strong>
@@ -595,6 +637,13 @@ export default function StudentHub() {
                         )}
                       </div>
                       <p className="text-sm text-slate-100 leading-relaxed">{searchResult.answer}</p>
+                      {searchResult.keyPoints?.length > 1 && (
+                        <ul className="mt-2.5 space-y-1.5 pl-4 list-disc text-xs text-slate-300">
+                          {searchResult.keyPoints.slice(0, 3).map((kp: string, kIdx: number) => (
+                            <li key={kIdx}>{kp}</li>
+                          ))}
+                        </ul>
+                      )}
                       {searchResult.citations?.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-800/70">
                           {searchResult.citations.map((cit: any) => (
@@ -605,6 +654,21 @@ export default function StudentHub() {
                             >
                               [{cit.index}] {cit.resourceTitle} • p.{cit.pageNumber}
                             </Link>
+                          ))}
+                        </div>
+                      )}
+                      {searchResult.followUpQuestions?.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-slate-800/70">
+                          <span className="text-[11px] text-slate-400 mr-1">Follow-up:</span>
+                          {searchResult.followUpQuestions.map((fq: string, fIdx: number) => (
+                            <button
+                              key={fIdx}
+                              type="button"
+                              onClick={() => runAskQuery(fq)}
+                              className="text-xs px-2.5 py-1 rounded-full bg-slate-900/90 border border-slate-700 text-slate-300 hover:border-indigo-400 hover:text-white transition-colors"
+                            >
+                              {fq}
+                            </button>
                           ))}
                         </div>
                       )}
@@ -620,7 +684,7 @@ export default function StudentHub() {
                         </Link>
                         <span className="text-[11px] text-emerald-400 font-semibold">Match {(r.score * 100).toFixed(0)}%</span>
                       </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{r.content}</p>
+                      <p className="text-xs text-slate-300 leading-relaxed">{highlightText(r.content, searchResult.query)}</p>
                     </div>
                   ))}
                 </div>

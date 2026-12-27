@@ -91,7 +91,10 @@ class CitationOutput(BaseModel):
 
 class AnswerQueryResponse(BaseModel):
     answer: str
+    keyPoints: List[str] = []
     grounded: bool
+    nliVerified: bool = False
+    nliScore: float = 0.0
     confidence: float
     mode: str
     citations: List[CitationOutput]

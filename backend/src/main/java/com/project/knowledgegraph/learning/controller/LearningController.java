@@ -29,11 +29,13 @@ public class LearningController {
     }
 
     @GetMapping("/search")
-    public ResponseEntity<Map<String, Object>> hybridSearch(@RequestParam("q") String query) {
+    public ResponseEntity<Map<String, Object>> hybridSearch(
+            @RequestParam("q") String query,
+            @RequestParam(value = "topic", required = false) String topic) {
         if (query == null || query.trim().isEmpty()) {
             return ResponseEntity.badRequest().build();
         }
-        return ResponseEntity.ok(learningService.hybridSearch(query.trim()));
+        return ResponseEntity.ok(learningService.hybridSearch(query.trim(), topic));
     }
 
     @GetMapping("/cheat-sheet")
