@@ -18,6 +18,8 @@ public class AiServiceClient {
     private final String AI_NLI_URL = "http://localhost:8000/api/embeddings/nli";
     private final String AI_CHUNK_URL = "http://localhost:8000/api/embeddings/chunk";
     private final String AI_ANSWER_URL = "http://localhost:8000/api/embeddings/answer";
+    private final String AI_RERANK_URL = "http://localhost:8000/api/recommendations/rerank";
+    private final String AI_MICRO_QUIZ_URL = "http://localhost:8000/api/recommendations/micro-quiz";
     private final RestTemplate restTemplate;
 
     public AiServiceClient() {
@@ -166,6 +168,57 @@ public class AiServiceClient {
             }
         } catch (Exception e) {
             System.err.println("Failed to synthesize grounded answer: " + e.getMessage());
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> rerankRecommendations(List<Map<String, Object>> candidates, double lambdaVal, int topK) {
+        if (candidates == null || candidates.isEmpty()) return List.of();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> requestBody = Map.of(
+                "candidates", candidates,
+                "lambda_val", lambdaVal,
+                "top_k", topK
+        );
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<Map> response = restTemplate.postForEntity(AI_RERANK_URL, request, Map.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                Object recs = response.getBody().get("recommendations");
+                if (recs instanceof List<?> list) {
+                    return (List<Map<String, Object>>) list;
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("MMR reranker unavailable, using Stage 2 ranking: " + e.getMessage());
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> generateMicroQuiz(String conceptId, String conceptName, String domain, List<Map<String, Object>> chunks) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> requestBody = Map.of(
+                "conceptId", conceptId,
+                "conceptName", conceptName,
+                "domain", domain == null ? "General" : domain,
+                "chunks", chunks == null ? List.of() : chunks
+        );
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<Map> response = restTemplate.postForEntity(AI_MICRO_QUIZ_URL, request, Map.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return (Map<String, Object>) response.getBody();
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to generate micro-quiz: " + e.getMessage());
         }
         return null;
     }

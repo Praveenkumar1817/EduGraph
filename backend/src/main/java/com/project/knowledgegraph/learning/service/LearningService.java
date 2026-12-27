@@ -13,30 +13,45 @@ public class LearningService {
 
     private final Neo4jClient neo4jClient;
     private final AiServiceClient aiServiceClient;
+    private final CognitiveStateService cognitiveStateService;
+    private final RecommendationEngineService recommendationEngineService;
 
-    public LearningService(Neo4jClient neo4jClient, AiServiceClient aiServiceClient) {
+    public LearningService(
+            Neo4jClient neo4jClient,
+            AiServiceClient aiServiceClient,
+            CognitiveStateService cognitiveStateService,
+            RecommendationEngineService recommendationEngineService) {
         this.neo4jClient = neo4jClient;
         this.aiServiceClient = aiServiceClient;
+        this.cognitiveStateService = cognitiveStateService;
+        this.recommendationEngineService = recommendationEngineService;
     }
 
     public Map<String, Object> getLearningPath(String targetConceptId) {
+        return getLearningPath(targetConceptId, GraphMetricsService.DEFAULT_USER_ID, true, null);
+    }
+
+    public Map<String, Object> getLearningPath(
+            String targetConceptId,
+            String userId,
+            boolean pruneMastered,
+            Integer maxMinutes) {
+        String uid = (userId == null || userId.isBlank()) ? GraphMetricsService.DEFAULT_USER_ID : userId.trim();
         recordBehavior("LEARNING_PATH", targetConceptId, null, null);
-        // Fetch target + all transitive prerequisites ordered from deepest foundation to target
-        List<Map<String, Object>> steps = new ArrayList<>(
+
+        // Fetch target + all transitive prerequisites + ConceptState + cached metrics
+        List<Map<String, Object>> rawNodes = new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (target:Concept {id: $targetId})
-                        OPTIONAL MATCH p = (prereq:Concept)-[:PREREQUISITE_OF*1..6]->(target)
-                        WITH target, prereq, max(length(p)) AS depth
-                        WITH target, collect(DISTINCT CASE WHEN prereq IS NOT NULL THEN {node: prereq, depth: depth} END) AS prereqSteps
-                        WITH prereqSteps + [{node: target, depth: 0}] AS rawSteps
-                        UNWIND rawSteps AS item
-                        WITH item.node AS c, item.depth AS depth
+                        OPTIONAL MATCH (prereq:Concept)-[:PREREQUISITE_OF*1..6]->(target)
+                        WITH collect(DISTINCT prereq) + [target] AS nodeList
+                        UNWIND nodeList AS c
+                        WITH DISTINCT c
                         WHERE c IS NOT NULL
-                        WITH DISTINCT c, max(depth) AS distFromTarget
-                        ORDER BY distFromTarget DESC, c.name ASC
+                        OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c)
                         OPTIONAL MATCH (ch:Chunk)-[:MENTIONS]->(c)
                         OPTIONAL MATCH (r:Resource {id: ch.resourceId})
-                        WITH c, distFromTarget,
+                        WITH c, s,
                              collect(DISTINCT CASE WHEN r IS NOT NULL THEN {id: r.id, title: r.title, topic: coalesce(r.topic, 'General')} END) AS resources,
                              collect(DISTINCT CASE WHEN ch IS NOT NULL AND r IS NOT NULL THEN {
                                  chunkId: ch.id,
@@ -50,17 +65,125 @@ public class LearningService {
                                coalesce(c.domain, 'General') AS domain,
                                coalesce(c.difficulty, 'Intermediate') AS difficulty,
                                coalesce(c.description, '') AS description,
-                               distFromTarget,
+                               coalesce(c.downstreamUnlockCount, 0) AS downstreamUnlockCount,
+                               coalesce(c.estimatedMinutes, 10) AS estimatedMinutes,
+                               coalesce(s.pMastery, CASE WHEN c.masteryStatus = 'MASTERED' THEN 0.90 WHEN c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
+                               coalesce(s.stability, CASE WHEN c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
+                               s.lastReviewedAt AS lastReviewedAt,
+                               coalesce(s.upstreamDiagnosticFlag, false) AS upstreamDiagnosticFlag,
                                [res IN resources WHERE res IS NOT NULL] AS resources,
                                [sc IN sampleChunks WHERE sc IS NOT NULL] AS sampleChunks
-                        ORDER BY distFromTarget DESC, name ASC
                         """)
                         .bind(targetConceptId).to("targetId")
+                        .bind(uid).to("uid")
                         .fetch()
                         .all()
         );
 
-        long coveredSteps = steps.stream()
+        Map<String, Map<String, Object>> nodeById = new LinkedHashMap<>();
+        for (Map<String, Object> n : rawNodes) {
+            Map<String, Object> copy = new LinkedHashMap<>(n);
+            double pM = copy.get("pMastery") instanceof Number num ? num.doubleValue() : 0.20;
+            double stab = copy.get("stability") instanceof Number num ? num.doubleValue() : 1.0;
+            String lastRev = copy.get("lastReviewedAt") != null ? String.valueOf(copy.get("lastReviewedAt")) : null;
+            double ret = CognitiveStateService.computeRetrievability(stab, lastRev);
+            copy.put("masteryPct", (int) Math.round(pM * 100.0));
+            copy.put("retrievabilityPct", (int) Math.round(ret * 100.0));
+            copy.put("isMasteredAndFresh", pM >= 0.85 && ret >= 0.85);
+            nodeById.put(String.valueOf(copy.get("id")), copy);
+        }
+
+        // Fetch induced prerequisite edges with relationConfidence
+        List<String> ids = new ArrayList<>(nodeById.keySet());
+        List<Map<String, Object>> rawEdges = ids.isEmpty() ? List.of() : new ArrayList<>(
+                neo4jClient.query("""
+                        MATCH (u:Concept)-[r:PREREQUISITE_OF]->(v:Concept)
+                        WHERE u.id IN $ids AND v.id IN $ids
+                        RETURN u.id AS src, v.id AS dst, coalesce(r.relationConfidence, 0.9) AS conf
+                        """)
+                        .bind(ids).to("ids")
+                        .fetch()
+                        .all()
+        );
+
+        // Cycle detection & breaking lowest-confidence edge
+        List<Map<String, Object>> activeEdges = new ArrayList<>(rawEdges);
+        int cyclesBroken = 0;
+        while (true) {
+            List<Map<String, Object>> cycle = findCycleEdges(nodeById.keySet(), activeEdges);
+            if (cycle.isEmpty()) break;
+            Map<String, Object> weakest = cycle.stream()
+                    .min(Comparator.comparingDouble(e -> ((Number) e.get("conf")).doubleValue()))
+                    .orElse(cycle.get(0));
+            activeEdges.remove(weakest);
+            cyclesBroken++;
+        }
+
+        // Topological sort with sibling tie-break: downstreamUnlockCount DESC, estimatedMinutes ASC
+        Map<String, List<String>> outEdges = new HashMap<>();
+        Map<String, Integer> inDegree = new HashMap<>();
+        for (String id : nodeById.keySet()) {
+            outEdges.put(id, new ArrayList<>());
+            inDegree.put(id, 0);
+        }
+        for (Map<String, Object> e : activeEdges) {
+            String u = String.valueOf(e.get("src"));
+            String v = String.valueOf(e.get("dst"));
+            if (nodeById.containsKey(u) && nodeById.containsKey(v)) {
+                outEdges.get(u).add(v);
+                inDegree.put(v, inDegree.get(v) + 1);
+            }
+        }
+
+        Comparator<String> siblingComparator = (a, b) -> {
+            if (a.equals(targetConceptId) && !b.equals(targetConceptId)) return 1;
+            if (b.equals(targetConceptId) && !a.equals(targetConceptId)) return -1;
+            int uA = ((Number) nodeById.get(a).get("downstreamUnlockCount")).intValue();
+            int uB = ((Number) nodeById.get(b).get("downstreamUnlockCount")).intValue();
+            if (uA != uB) return Integer.compare(uB, uA);
+            int mA = ((Number) nodeById.get(a).get("estimatedMinutes")).intValue();
+            int mB = ((Number) nodeById.get(b).get("estimatedMinutes")).intValue();
+            return Integer.compare(mA, mB);
+        };
+
+        PriorityQueue<String> pq = new PriorityQueue<>(siblingComparator);
+        for (Map.Entry<String, Integer> ent : inDegree.entrySet()) {
+            if (ent.getValue() == 0) pq.add(ent.getKey());
+        }
+
+        List<Map<String, Object>> ordered = new ArrayList<>();
+        while (!pq.isEmpty()) {
+            String u = pq.poll();
+            ordered.add(nodeById.get(u));
+            for (String v : outEdges.getOrDefault(u, List.of())) {
+                int nd = inDegree.get(v) - 1;
+                inDegree.put(v, nd);
+                if (nd == 0) pq.add(v);
+            }
+        }
+
+        // Partition into active ZPD frontier steps vs skippedMasteredSteps
+        List<Map<String, Object>> activeSteps = new ArrayList<>();
+        List<Map<String, Object>> skippedMasteredSteps = new ArrayList<>();
+        int totalMinutes = 0;
+
+        for (Map<String, Object> step : ordered) {
+            String sid = String.valueOf(step.get("id"));
+            boolean isTarget = sid.equals(targetConceptId);
+            boolean masteredFresh = Boolean.TRUE.equals(step.get("isMasteredAndFresh"));
+            if (pruneMastered && !isTarget && masteredFresh) {
+                skippedMasteredSteps.add(step);
+            } else {
+                int mins = ((Number) step.get("estimatedMinutes")).intValue();
+                totalMinutes += mins;
+                if (maxMinutes != null && maxMinutes > 0) {
+                    step.put("withinBudget", totalMinutes <= maxMinutes);
+                }
+                activeSteps.add(step);
+            }
+        }
+
+        long coveredSteps = activeSteps.stream()
                 .filter(s -> {
                     @SuppressWarnings("unchecked")
                     List<Object> res = (List<Object>) s.get("resources");
@@ -70,11 +193,61 @@ public class LearningService {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("targetConceptId", targetConceptId);
-        result.put("totalSteps", steps.size());
+        result.put("totalSteps", activeSteps.size());
         result.put("coveredSteps", coveredSteps);
-        result.put("missingSteps", steps.size() - coveredSteps);
-        result.put("steps", steps);
+        result.put("missingSteps", activeSteps.size() - coveredSteps);
+        result.put("totalMinutes", totalMinutes);
+        result.put("maxMinutes", maxMinutes);
+        result.put("pruneMastered", pruneMastered);
+        result.put("cyclesBroken", cyclesBroken);
+        result.put("skippedMasteredSteps", skippedMasteredSteps);
+        result.put("steps", activeSteps);
         return result;
+    }
+
+    private List<Map<String, Object>> findCycleEdges(Set<String> nodes, List<Map<String, Object>> edges) {
+        Map<String, List<Map<String, Object>>> adj = new HashMap<>();
+        for (Map<String, Object> e : edges) {
+            adj.computeIfAbsent(String.valueOf(e.get("src")), k -> new ArrayList<>()).add(e);
+        }
+        Map<String, Integer> color = new HashMap<>(); // 0=unvisited, 1=visiting, 2=done
+        Map<String, Map<String, Object>> parentEdge = new HashMap<>();
+        for (String n : nodes) {
+            if (color.getOrDefault(n, 0) == 0) {
+                List<Map<String, Object>> found = dfsCycle(n, adj, color, parentEdge);
+                if (!found.isEmpty()) return found;
+            }
+        }
+        return List.of();
+    }
+
+    private List<Map<String, Object>> dfsCycle(
+            String u,
+            Map<String, List<Map<String, Object>>> adj,
+            Map<String, Integer> color,
+            Map<String, Map<String, Object>> parentEdge) {
+        color.put(u, 1);
+        for (Map<String, Object> e : adj.getOrDefault(u, List.of())) {
+            String v = String.valueOf(e.get("dst"));
+            int c = color.getOrDefault(v, 0);
+            if (c == 1) {
+                List<Map<String, Object>> cycle = new ArrayList<>();
+                cycle.add(e);
+                String cur = u;
+                while (!cur.equals(v) && parentEdge.containsKey(cur)) {
+                    Map<String, Object> pe = parentEdge.get(cur);
+                    cycle.add(pe);
+                    cur = String.valueOf(pe.get("src"));
+                }
+                return cycle;
+            } else if (c == 0) {
+                parentEdge.put(v, e);
+                List<Map<String, Object>> found = dfsCycle(v, adj, color, parentEdge);
+                if (!found.isEmpty()) return found;
+            }
+        }
+        color.put(u, 2);
+        return List.of();
     }
 
     public List<Map<String, Object>> getRecommendations() {
@@ -421,12 +594,15 @@ public class LearningService {
                 .run();
 
         if (targetId != null && !targetId.isBlank()) {
-            if ("MARK_MASTERED".equals(actionType)) {
-                neo4jClient.query("MATCH (c:Concept {id: $id}) SET c.masteryStatus = 'MASTERED'")
-                        .bind(targetId).to("id").run();
-            } else if ("MARK_NEEDS_REVIEW".equals(actionType)) {
-                neo4jClient.query("MATCH (c:Concept {id: $id}) SET c.masteryStatus = 'NEEDS_REVIEW'")
-                        .bind(targetId).to("id").run();
+            if ("MARK_MASTERED".equals(actionType)
+                    || "MARK_NEEDS_REVIEW".equals(actionType)
+                    || "RESOURCE_COMPLETED".equals(actionType)) {
+                cognitiveStateService.updateFromObservation(
+                        GraphMetricsService.DEFAULT_USER_ID,
+                        targetId,
+                        actionType,
+                        null
+                );
             } else if ("RESET_MASTERY".equals(actionType)) {
                 neo4jClient.query("MATCH (c:Concept {id: $id}) REMOVE c.masteryStatus")
                         .bind(targetId).to("id").run();
@@ -435,165 +611,56 @@ public class LearningService {
     }
 
     public Map<String, Object> getBehaviorRecommendations() {
-        Collection<Map<String, Object>> events = neo4jClient.query("""
-                MATCH (b:BehaviorEvent)
-                RETURN b.actionType AS actionType,
-                       b.targetId AS targetId,
-                       b.targetName AS targetName,
-                       b.queryText AS queryText,
-                       b.timestamp AS timestamp
-                ORDER BY b.timestamp DESC
-                LIMIT 120
-                """).fetch().all();
+        return getBehaviorRecommendations(GraphMetricsService.DEFAULT_USER_ID);
+    }
 
-        Map<String, Double> directInterest = new HashMap<>();
-        List<String> recentQueries = new ArrayList<>();
-        Instant now = Instant.now();
+    public Map<String, Object> getBehaviorRecommendations(String userId) {
+        return recommendationEngineService.recommend(userId);
+    }
 
-        for (Map<String, Object> ev : events) {
-            String action = String.valueOf(ev.get("actionType"));
-            String targetId = String.valueOf(ev.get("targetId"));
-            String q = String.valueOf(ev.get("queryText"));
-            if (q != null && !q.isBlank() && recentQueries.size() < 15) {
-                recentQueries.add(q.toLowerCase(Locale.ROOT));
-            }
+    public Map<String, Object> getRecommenderMetrics(String userId) {
+        return recommendationEngineService.getRecommenderMetrics(userId);
+    }
 
-            double days = 0.0;
-            try {
-                days = Math.max(0.0, ChronoUnit.HOURS.between(Instant.parse(String.valueOf(ev.get("timestamp"))), now) / 24.0);
-            } catch (Exception ignored) {
-            }
-            double decay = Math.exp(-0.1 * days);
-            double baseWeight = switch (action) {
-                case "MARK_NEEDS_REVIEW" -> 4.0;
-                case "SEARCH" -> 2.5;
-                case "LEARNING_PATH" -> 2.0;
-                case "VIEW_CONCEPT", "VIEW_RESOURCE" -> 1.5;
-                case "UPLOAD" -> 3.0;
-                default -> 1.0;
-            };
-            if (targetId != null && !targetId.isBlank()) {
-                directInterest.merge(targetId, baseWeight * decay, Double::sum);
-            }
-        }
-
-        Collection<Map<String, Object>> conceptRows = neo4jClient.query("""
-                MATCH (c:Concept)
-                OPTIONAL MATCH (r:Resource)-[:COVERS]->(c)
-                OPTIONAL MATCH (pre:Concept)-[:PREREQUISITE_OF]->(c)
-                OPTIONAL MATCH (c)-[:PREREQUISITE_OF|RELATED_TO]-(nbr:Concept)
-                WITH c,
-                     count(DISTINCT r) AS resourceCount,
-                     collect(DISTINCT pre) AS allPrereqs,
-                     collect(DISTINCT nbr.id) AS neighborIds
-                WITH c, resourceCount, allPrereqs, neighborIds,
-                     [p IN allPrereqs WHERE (:Resource)-[:COVERS]->(p) OR p.masteryStatus = 'MASTERED'] AS readyPrereqs
+    public Map<String, Object> generateConceptMicroQuiz(String conceptId) {
+        Optional<Map<String, Object>> conceptOpt = neo4jClient.query("""
+                MATCH (c:Concept {id: $cid})
+                OPTIONAL MATCH (ch:Chunk)-[:MENTIONS]->(c)
+                OPTIONAL MATCH (r:Resource {id: ch.resourceId})
                 RETURN c.id AS id,
                        c.name AS name,
                        coalesce(c.domain, 'General') AS domain,
-                       coalesce(c.difficulty, 'Intermediate') AS difficulty,
-                       coalesce(c.description, '') AS description,
-                       c.masteryStatus AS masteryStatus,
-                       resourceCount,
-                       size(allPrereqs) AS totalPrereqCount,
-                       size(readyPrereqs) AS readyPrereqCount,
-                       [p IN readyPrereqs | p.name] AS satisfiedPrerequisites,
-                       neighborIds
-                """).fetch().all();
+                       collect(DISTINCT CASE WHEN ch IS NOT NULL THEN {
+                           chunkId: ch.id,
+                           resourceId: r.id,
+                           resourceTitle: coalesce(r.title, 'Uploaded Notes'),
+                           pageNumber: coalesce(ch.pageNumber, 1),
+                           content: ch.content
+                       } END)[0..6] AS chunks
+                """)
+                .bind(conceptId).to("cid")
+                .fetch()
+                .one();
 
-        Map<String, Double> domainInterest = new HashMap<>();
-        Map<String, int[]> domainCounts = new HashMap<>();
-        for (Map<String, Object> row : conceptRows) {
-            String cid = String.valueOf(row.get("id"));
-            String dom = String.valueOf(row.get("domain"));
-            long resCount = ((Number) row.get("resourceCount")).longValue();
-            String mastery = row.get("masteryStatus") != null ? String.valueOf(row.get("masteryStatus")) : null;
-
-            domainInterest.merge(dom, directInterest.getOrDefault(cid, 0.0) + (resCount > 0 ? 0.5 : 0.0), Double::sum);
-            int[] arr = domainCounts.computeIfAbsent(dom, k -> new int[3]);
-            arr[0]++;
-            if ("MASTERED".equals(mastery)) arr[1]++;
-            if (resCount > 0) arr[2]++;
+        if (conceptOpt.isEmpty()) {
+            return Map.of("conceptId", conceptId, "conceptName", "Concept", "questions", List.of());
         }
-
-        List<Map<String, Object>> recommendations = new ArrayList<>();
-        for (Map<String, Object> row : conceptRows) {
-            String id = String.valueOf(row.get("id"));
-            String name = String.valueOf(row.get("name"));
-            String domain = String.valueOf(row.get("domain"));
-            String mastery = row.get("masteryStatus") != null ? String.valueOf(row.get("masteryStatus")) : null;
-            if ("MASTERED".equals(mastery)) continue;
-
-            long resourceCount = ((Number) row.get("resourceCount")).longValue();
-            int totalPrereq = ((Number) row.get("totalPrereqCount")).intValue();
-            int readyPrereq = ((Number) row.get("readyPrereqCount")).intValue();
-
-            @SuppressWarnings("unchecked")
-            List<String> neighborIds = (List<String>) row.get("neighborIds");
-            if (neighborIds == null) neighborIds = List.of();
-
-            double neighborScore = 0.0;
-            for (String nid : neighborIds) {
-                neighborScore += 0.45 * directInterest.getOrDefault(nid, 0.0);
-            }
-            double queryMatchBoost = recentQueries.stream().anyMatch(q -> q.contains(name.toLowerCase(Locale.ROOT))) ? 2.0 : 0.0;
-            double interestAffinity = Math.min(6.0, directInterest.getOrDefault(id, 0.0) + neighborScore + queryMatchBoost + Math.min(1.5, domainInterest.getOrDefault(domain, 0.0) * 0.25));
-            double prereqReadiness = totalPrereq > 0 ? (readyPrereq * 1.0 / totalPrereq) * 3.0 : 1.0;
-            double gapUrgency = "NEEDS_REVIEW".equals(mastery) ? 3.5 : (resourceCount == 0 ? 2.0 : (resourceCount == 1 ? 1.0 : 0.0));
-
-            double rawScore = interestAffinity + prereqReadiness + gapUrgency;
-            int matchPercent = (int) Math.min(99, Math.max(15, Math.round((rawScore / 10.5) * 100.0)));
-
-            List<String> reasons = new ArrayList<>();
-            if ("NEEDS_REVIEW".equals(mastery)) reasons.add("Marked as Needs Review");
-            if (directInterest.getOrDefault(id, 0.0) > 0 || queryMatchBoost > 0) reasons.add("Matches your recent searches & views");
-            else if (neighborScore > 0.3) reasons.add("Connected to topics you recently explored");
-            if (totalPrereq > 0 && readyPrereq > 0) reasons.add(readyPrereq + "/" + totalPrereq + " prerequisites ready");
-            if (resourceCount == 0) reasons.add("Missing from your uploaded materials");
-            else if (resourceCount == 1) reasons.add("Single-source (needs reinforcement)");
-
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", id);
-            item.put("name", name);
-            item.put("domain", domain);
-            item.put("difficulty", row.get("difficulty"));
-            item.put("description", row.get("description"));
-            item.put("masteryStatus", mastery);
-            item.put("resourceCount", resourceCount);
-            item.put("coveredPrereqCount", readyPrereq);
-            item.put("totalPrereqCount", totalPrereq);
-            item.put("satisfiedPrerequisites", row.get("satisfiedPrerequisites"));
-            item.put("score", Math.round(rawScore * 100.0) / 100.0);
-            item.put("matchPercent", matchPercent);
-            item.put("reasons", reasons);
-            recommendations.add(item);
+        Map<String, Object> row = conceptOpt.get();
+        String name = String.valueOf(row.getOrDefault("name", "Concept"));
+        String domain = String.valueOf(row.getOrDefault("domain", "General"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> chunks = (List<Map<String, Object>>) row.getOrDefault("chunks", List.of());
+        List<Map<String, Object>> validChunks = chunks.stream().filter(Objects::nonNull).toList();
+        if (validChunks.isEmpty()) {
+            return Map.of("conceptId", conceptId, "conceptName", name, "questions", List.of());
         }
+        Map<String, Object> quiz = aiServiceClient.generateMicroQuiz(conceptId, name, domain, validChunks);
+        return quiz != null ? quiz : Map.of("conceptId", conceptId, "conceptName", name, "questions", List.of());
+    }
 
-        recommendations.sort((a, b) -> Double.compare((Double) b.get("score"), (Double) a.get("score")));
-        List<Map<String, Object>> topRecs = recommendations.subList(0, Math.min(12, recommendations.size()));
-
-        List<Map<String, Object>> topicReadiness = new ArrayList<>();
-        for (Map.Entry<String, int[]> entry : domainCounts.entrySet()) {
-            int[] arr = entry.getValue();
-            int total = arr[0];
-            int mastered = arr[1];
-            int covered = arr[2];
-            int readinessPct = total > 0 ? (int) Math.round(((mastered * 1.0 + covered * 0.4) / (total * 1.4)) * 100.0) : 0;
-            Map<String, Object> tr = new LinkedHashMap<>();
-            tr.put("domain", entry.getKey());
-            tr.put("totalConcepts", total);
-            tr.put("masteredCount", mastered);
-            tr.put("coveredCount", covered);
-            tr.put("readinessPct", Math.min(100, readinessPct));
-            topicReadiness.add(tr);
-        }
-        topicReadiness.sort((a, b) -> Integer.compare((Integer) b.get("readinessPct"), (Integer) a.get("readinessPct")));
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("eventCount", events.size());
-        result.put("recommendations", topRecs);
-        result.put("topicReadiness", topicReadiness);
-        return result;
+    public Map<String, Object> submitConceptQuiz(String conceptId, String userId, double score) {
+        recordBehavior(score >= 0.6 ? "QUIZ_PASS" : "QUIZ_FAIL", conceptId, null, String.valueOf(score));
+        return cognitiveStateService.updateFromObservation(userId, conceptId, "QUIZ_ANSWER", score);
     }
 
     public Map<String, Object> getFlashcardsAndQuiz(String topic) {

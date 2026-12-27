@@ -702,11 +702,20 @@ export default function StudentHub() {
               </div>
               {recommendations.slice(0, 6).map((rec: any) => (
                 <div key={rec.id} className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="font-semibold text-white text-sm">{rec.name}</span>
-                    <span className="text-xs text-indigo-300 font-semibold">{rec.matchPercent}% match</span>
+                  <div className="flex justify-between items-center gap-2 mb-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-semibold text-white text-sm truncate">{rec.name}</span>
+                      {rec.channel && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/25 shrink-0">
+                          {rec.channel.replaceAll('_', ' ')}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-indigo-300 font-semibold shrink-0">{rec.matchPercent}% match</span>
                   </div>
-                  <div className="text-xs text-slate-500">{rec.domain} • {(rec.reasons || []).slice(0, 2).join(' • ')}</div>
+                  <div className="text-xs text-slate-500">
+                    {rec.domain} • ~{rec.estimatedMinutes || 10}m • Mastery {rec.masteryPct ?? 20}% • {(rec.reasons || []).slice(0, 2).join(' • ')}
+                  </div>
                 </div>
               ))}
             </div>

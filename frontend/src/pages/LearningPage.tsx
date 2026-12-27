@@ -24,16 +24,27 @@ export default function LearningPage() {
   const [recommendations, setRecommendations] = useState<any[]>([]);
   const [topicReadiness, setTopicReadiness] = useState<any[]>([]);
   const [behaviorEvents, setBehaviorEvents] = useState<number>(0);
+  const [metrics, setMetrics] = useState<any>(null);
+  const [pruneMastered, setPruneMastered] = useState<boolean>(true);
+  const [maxMinutes, setMaxMinutes] = useState<string>('');
+  const [activeQuiz, setActiveQuiz] = useState<any>(null);
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const [quizResult, setQuizResult] = useState<any>(null);
+  const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any>(null);
   const [searching, setSearching] = useState(false);
 
   const refreshRecommendations = async () => {
     try {
-      const recRes = await axios.get('/api/learning/behavior-recommendations');
+      const [recRes, metRes] = await Promise.all([
+        axios.get('/api/learning/behavior-recommendations'),
+        axios.get('/api/learning/recommender-metrics')
+      ]);
       setRecommendations(recRes.data?.recommendations || []);
       setTopicReadiness(recRes.data?.topicReadiness || []);
       setBehaviorEvents(recRes.data?.eventCount || 0);
+      setMetrics(metRes.data || null);
     } catch (err) {
       console.error(err);
     }
@@ -79,7 +90,12 @@ export default function LearningPage() {
     const fetchPath = async () => {
       setLoadingPath(true);
       try {
-        const res = await axios.get(`/api/learning/path/${selectedConceptId}`);
+        const res = await axios.get(`/api/learning/path/${selectedConceptId}`, {
+          params: {
+            pruneMastered,
+            maxMinutes: maxMinutes ? Number(maxMinutes) : undefined
+          }
+        });
         setPathData(res.data);
       } catch (err) {
         console.error(err);
@@ -88,7 +104,52 @@ export default function LearningPage() {
       }
     };
     fetchPath();
-  }, [selectedConceptId]);
+  }, [selectedConceptId, pruneMastered, maxMinutes]);
+
+  const handleAcceptRecommendation = async (rec: any, rankIdx: number) => {
+    setSelectedConceptId(rec.id);
+    try {
+      await axios.post('/api/learning/behavior', {
+        actionType: 'REC_ACCEPTED',
+        targetId: rec.id,
+        targetName: rec.channel || 'ZPD_FRONTIER',
+        queryText: String(rankIdx + 1)
+      });
+      refreshRecommendations();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleOpenMicroQuiz = async (conceptId: string, conceptName: string) => {
+    setLoadingQuiz(true);
+    setQuizAnswers({});
+    setQuizResult(null);
+    try {
+      const res = await axios.post(`/api/learning/concepts/${conceptId}/micro-quiz`);
+      setActiveQuiz(res.data?.questions?.length ? res.data : { conceptId, conceptName, questions: [] });
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingQuiz(false);
+    }
+  };
+
+  const handleSubmitMicroQuiz = async () => {
+    if (!activeQuiz || !activeQuiz.questions?.length) return;
+    let correct = 0;
+    activeQuiz.questions.forEach((q: any, idx: number) => {
+      if (quizAnswers[idx] === q.correctIndex) correct++;
+    });
+    const score = correct / activeQuiz.questions.length;
+    try {
+      const res = await axios.post(`/api/learning/concepts/${activeQuiz.conceptId}/quiz-submit`, { score });
+      setQuizResult({ correct, total: activeQuiz.questions.length, state: res.data });
+      refreshRecommendations();
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const runSearch = async (qText: string) => {
     const trimmed = qText.trim();
@@ -319,46 +380,78 @@ export default function LearningPage() {
                 <Route className="w-5 h-5 text-indigo-400" />
                 Prerequisite Learning Path
               </h2>
-              <select
-                value={selectedConceptId}
-                onChange={(e) => setSelectedConceptId(e.target.value)}
-                className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
-              >
-                {concepts.map((c: any) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.domain || 'General'})
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 bg-slate-950 border border-slate-800 px-2.5 py-2 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pruneMastered}
+                    onChange={(e) => setPruneMastered(e.target.checked)}
+                    className="rounded border-slate-700"
+                  />
+                  Prune Mastered
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  placeholder="Max min"
+                  value={maxMinutes}
+                  onChange={(e) => setMaxMinutes(e.target.value)}
+                  className="w-24 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                />
+                <select
+                  value={selectedConceptId}
+                  onChange={(e) => setSelectedConceptId(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+                >
+                  {concepts.map((c: any) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.domain || 'General'})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             {pathData && (
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-5 text-xs">
-                <div className="flex flex-wrap gap-2">
-                  <span className="px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
-                    Total Steps: <strong>{pathData.totalSteps}</strong>
-                  </span>
-                  <span className="px-3 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                    Covered: <strong>{pathData.coveredSteps}</strong>
-                  </span>
-                  <span className="px-3 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400">
-                    Missing Material: <strong>{pathData.missingSteps}</strong>
-                  </span>
+              <div className="space-y-3 mb-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap gap-2">
+                    <span className="px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
+                      Active Steps: <strong>{pathData.totalSteps}</strong>
+                    </span>
+                    <span className="px-3 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-300">
+                      Est. Time: <strong>{pathData.totalMinutes || 0} min</strong>
+                    </span>
+                    <span className="px-3 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                      Covered: <strong>{pathData.coveredSteps}</strong>
+                    </span>
+                    <span className="px-3 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400">
+                      Missing: <strong>{pathData.missingSteps}</strong>
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={handleExportPathMarkdown}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 font-semibold transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Export .md
+                    </button>
+                    <button
+                      onClick={() => window.print()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold transition-colors"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Print
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={handleExportPathMarkdown}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 font-semibold transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Export .md
-                  </button>
-                  <button
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold transition-colors"
-                  >
-                    <Printer className="w-3.5 h-3.5" /> Print
-                  </button>
-                </div>
+                {pathData.skippedMasteredSteps?.length > 0 && (
+                  <div className="text-xs bg-emerald-950/25 border border-emerald-500/25 rounded-xl px-3.5 py-2 text-emerald-300">
+                    Pruned {pathData.skippedMasteredSteps.length} mastered &amp; fresh prerequisite(s):{' '}
+                    <span className="text-emerald-200/90">
+                      {pathData.skippedMasteredSteps.map((s: any) => s.name).join(', ')}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -384,7 +477,9 @@ export default function LearningPage() {
                                 <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Target</span>
                               )}
                             </div>
-                            <div className="text-xs text-slate-500">{step.domain} • {step.difficulty}</div>
+                            <div className="text-xs text-slate-500">
+                              {step.domain} • {step.difficulty} • ~{step.estimatedMinutes || 10}m • Mastery {step.masteryPct ?? 20}% • Ret. {step.retrievabilityPct ?? 100}%
+                            </div>
                           </div>
                         </div>
                         {isCovered ? (
@@ -415,6 +510,12 @@ export default function LearningPage() {
                           ))}
                         </div>
                         <div className="flex gap-1.5">
+                          <button
+                            onClick={() => handleOpenMicroQuiz(step.id, step.name)}
+                            className="text-[11px] px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/25"
+                          >
+                            Quiz (3 Qs)
+                          </button>
                           <button
                             onClick={() => handleMarkMastery(step.id, step.name, 'MARK_MASTERED')}
                             className="text-[11px] px-2 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/20"
@@ -451,6 +552,23 @@ export default function LearningPage() {
               Ranked dynamically from your searches, graph views, prerequisite readiness, and mastery feedback.
             </p>
 
+            {metrics && (
+              <div className="mb-4 grid grid-cols-3 gap-2 text-center">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                  <div className="text-[10px] uppercase text-slate-500">Retention</div>
+                  <div className="text-sm font-bold text-emerald-400">{metrics.retentionHealthPct}%</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                  <div className="text-[10px] uppercase text-slate-500">Rec CTR</div>
+                  <div className="text-sm font-bold text-sky-400">{metrics.overallCtrPct}%</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                  <div className="text-[10px] uppercase text-slate-500">NDCG@5</div>
+                  <div className="text-sm font-bold text-indigo-300">{metrics.ndcgAt5}</div>
+                </div>
+              </div>
+            )}
+
             {topicReadiness.length > 0 && (
               <div className="mb-5 bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Topic Readiness</div>
@@ -474,19 +592,33 @@ export default function LearningPage() {
               </p>
             ) : (
               <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
-                {recommendations.map((rec: any) => (
+                {recommendations.map((rec: any, rankIdx: number) => (
                   <div
                     key={rec.id}
-                    onClick={() => setSelectedConceptId(rec.id)}
+                    onClick={() => handleAcceptRecommendation(rec, rankIdx)}
                     className="cursor-pointer bg-slate-950 border border-slate-800 hover:border-indigo-500/50 rounded-xl p-4 transition-all"
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-bold text-white text-sm">{rec.name}</span>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-bold text-white text-sm truncate">{rec.name}</span>
+                        {rec.channel && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/25 shrink-0">
+                            {rec.channel.replaceAll('_', ' ')}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">
                         {rec.matchPercent}% match
                       </span>
                     </div>
-                    <div className="text-xs text-slate-500 mb-2">{rec.domain} • {rec.difficulty}</div>
+                    <div className="text-xs text-slate-500 mb-2">
+                      {rec.domain} • ~{rec.estimatedMinutes || 10}m • Mastery {rec.masteryPct ?? 20}% • Ret. {rec.retrievabilityPct ?? 100}%
+                    </div>
+                    {rec.conflictAlert && (
+                      <div className="text-[11px] text-rose-300 bg-rose-950/30 border border-rose-500/30 rounded-lg px-2.5 py-1 mb-2">
+                        {rec.conflictAlert}
+                      </div>
+                    )}
                     {rec.reasons?.length > 0 && (
                       <div className="flex flex-wrap gap-1 mb-2.5">
                         {rec.reasons.map((rs: string, i: number) => (
@@ -499,10 +631,16 @@ export default function LearningPage() {
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/60">
                       <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
                         <button
+                          onClick={() => handleOpenMicroQuiz(rec.id, rec.name)}
+                          className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/25"
+                        >
+                          Micro-Quiz
+                        </button>
+                        <button
                           onClick={() => handleMarkMastery(rec.id, rec.name, 'MARK_MASTERED')}
                           className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/20"
                         >
-                          Mark Mastered
+                          Mastered
                         </button>
                         <button
                           onClick={() => handleMarkMastery(rec.id, rec.name, 'MARK_NEEDS_REVIEW')}
@@ -521,6 +659,87 @@ export default function LearningPage() {
             )}
           </div>
         </div>
+
+        {/* Grounded Micro-Quiz Modal */}
+        {(activeQuiz || loadingQuiz) && (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 max-h-[85vh] overflow-y-auto space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-white">
+                  Grounded Micro-Quiz: {activeQuiz?.conceptName || 'Loading...'}
+                </h3>
+                <button
+                  onClick={() => { setActiveQuiz(null); setQuizResult(null); }}
+                  className="text-xs px-3 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+              {loadingQuiz ? (
+                <div className="py-10 text-center text-sm text-slate-400">Generating grounded questions from your notes...</div>
+              ) : activeQuiz?.questions?.length === 0 ? (
+                <div className="py-6 text-sm text-amber-300">No source chunks are linked to this concept yet. Upload material first.</div>
+              ) : (
+                <>
+                  {activeQuiz.questions.map((q: any, qIdx: number) => (
+                    <div key={qIdx} className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5">
+                      <div className="text-sm font-semibold text-white">
+                        {qIdx + 1}. {q.question}
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {q.options.map((opt: string, oIdx: number) => {
+                          const picked = quizAnswers[qIdx] === oIdx;
+                          const isCorrect = oIdx === q.correctIndex;
+                          let cls = 'bg-slate-900 border-slate-800 text-slate-300 hover:border-indigo-500';
+                          if (quizResult) {
+                            if (isCorrect) cls = 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200';
+                            else if (picked) cls = 'bg-rose-500/20 border-rose-500/50 text-rose-200';
+                          } else if (picked) {
+                            cls = 'bg-indigo-600/30 border-indigo-400 text-white';
+                          }
+                          return (
+                            <button
+                              key={oIdx}
+                              disabled={!!quizResult}
+                              onClick={() => setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
+                              className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${cls}`}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {quizResult && (
+                        <div className="text-xs text-slate-400 pt-1">
+                          <span className="text-indigo-300 font-semibold">{q.resourceTitle} (p.{q.pageNumber}):</span> {q.explanation}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {!quizResult ? (
+                    <button
+                      onClick={handleSubmitMicroQuiz}
+                      className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
+                    >
+                      Submit &amp; Update BKT/FSRS Mastery
+                    </button>
+                  ) : (
+                    <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-4 text-xs text-emerald-200 space-y-1">
+                      <div className="font-bold text-sm">
+                        Score: {quizResult.correct} / {quizResult.total} • Updated Mastery: {quizResult.state?.masteryPct}% • Retrievability: {quizResult.state?.retrievabilityPct}%
+                      </div>
+                      {quizResult.state?.flaggedUpstreamPrerequisites?.length > 0 && (
+                        <div className="text-amber-300">
+                          Diagnostic remediation flagged weak prerequisites: {quizResult.state.flaggedUpstreamPrerequisites.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

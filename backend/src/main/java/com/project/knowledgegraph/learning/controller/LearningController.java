@@ -19,8 +19,12 @@ public class LearningController {
     }
 
     @GetMapping("/path/{targetConceptId}")
-    public Map<String, Object> getLearningPath(@PathVariable String targetConceptId) {
-        return learningService.getLearningPath(targetConceptId);
+    public Map<String, Object> getLearningPath(
+            @PathVariable String targetConceptId,
+            @RequestParam(value = "userId", required = false) String userId,
+            @RequestParam(value = "pruneMastered", defaultValue = "true") boolean pruneMastered,
+            @RequestParam(value = "maxMinutes", required = false) Integer maxMinutes) {
+        return learningService.getLearningPath(targetConceptId, userId, pruneMastered, maxMinutes);
     }
 
     @GetMapping("/recommendations")
@@ -58,8 +62,29 @@ public class LearningController {
     }
 
     @GetMapping("/behavior-recommendations")
-    public Map<String, Object> getBehaviorRecommendations() {
-        return learningService.getBehaviorRecommendations();
+    public Map<String, Object> getBehaviorRecommendations(
+            @RequestParam(value = "userId", required = false) String userId) {
+        return learningService.getBehaviorRecommendations(userId);
+    }
+
+    @GetMapping("/recommender-metrics")
+    public Map<String, Object> getRecommenderMetrics(
+            @RequestParam(value = "userId", required = false) String userId) {
+        return learningService.getRecommenderMetrics(userId);
+    }
+
+    @PostMapping("/concepts/{id}/micro-quiz")
+    public ResponseEntity<Map<String, Object>> generateMicroQuiz(@PathVariable("id") String conceptId) {
+        return ResponseEntity.ok(learningService.generateConceptMicroQuiz(conceptId));
+    }
+
+    @PostMapping("/concepts/{id}/quiz-submit")
+    public ResponseEntity<Map<String, Object>> submitMicroQuiz(
+            @PathVariable("id") String conceptId,
+            @RequestBody Map<String, Object> payload) {
+        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        double score = payload.get("score") instanceof Number n ? n.doubleValue() : 0.0;
+        return ResponseEntity.ok(learningService.submitConceptQuiz(conceptId, userId, score));
     }
 
     @GetMapping("/flashcards")
