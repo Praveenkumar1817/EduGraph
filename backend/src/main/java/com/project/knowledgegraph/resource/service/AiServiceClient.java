@@ -17,6 +17,7 @@ public class AiServiceClient {
     private final String AI_BATCH_EMBED_URL = "http://localhost:8000/api/embeddings/generate-batch";
     private final String AI_NLI_URL = "http://localhost:8000/api/embeddings/nli";
     private final String AI_CHUNK_URL = "http://localhost:8000/api/embeddings/chunk";
+    private final String AI_ANSWER_URL = "http://localhost:8000/api/embeddings/answer";
     private final RestTemplate restTemplate;
 
     public AiServiceClient() {
@@ -143,6 +144,28 @@ public class AiServiceClient {
             }
         } catch (Exception e) {
             System.err.println("Failed to get analysis from AI service: " + e.getMessage());
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> answerQuery(String query, List<Map<String, Object>> passages) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> requestBody = Map.of(
+                "query", query,
+                "passages", passages == null ? List.of() : passages
+        );
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<Map> response = restTemplate.postForEntity(AI_ANSWER_URL, request, Map.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return (Map<String, Object>) response.getBody();
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to synthesize grounded answer: " + e.getMessage());
         }
         return null;
     }

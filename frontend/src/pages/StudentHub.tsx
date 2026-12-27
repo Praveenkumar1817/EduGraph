@@ -582,11 +582,44 @@ export default function StudentHub() {
               </form>
               {searchResult && (
                 <div className="space-y-3 pt-2">
-                  {(searchResult.results || []).map((r: any) => (
+                  {searchResult.answer && (
+                    <div className={`rounded-xl p-4 border ${searchResult.grounded ? 'bg-indigo-950/35 border-indigo-500/35' : 'bg-amber-950/25 border-amber-500/30'}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${searchResult.grounded ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
+                          {searchResult.grounded ? 'Grounded Answer' : 'Not Covered in Notes'}
+                        </span>
+                        {typeof searchResult.confidence === 'number' && searchResult.confidence > 0 && (
+                          <span className="text-xs text-slate-400">
+                            Confidence: <strong className="text-slate-200">{Math.round(searchResult.confidence * 100)}%</strong>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-100 leading-relaxed">{searchResult.answer}</p>
+                      {searchResult.citations?.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-800/70">
+                          {searchResult.citations.map((cit: any) => (
+                            <Link
+                              key={`${cit.index}-${cit.chunkId}`}
+                              to={`/resources/${cit.resourceId}`}
+                              className="text-xs px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-indigo-300 hover:border-indigo-400"
+                            >
+                              [{cit.index}] {cit.resourceTitle} • p.{cit.pageNumber}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(searchResult.results || []).map((r: any, idx: number) => (
                     <div key={r.chunkId} className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                      <Link to={`/resources/${r.resourceId}`} className="text-xs font-bold text-indigo-400 hover:underline flex items-center gap-1.5 mb-1.5">
-                        <FileText className="w-3.5 h-3.5" /> {r.resourceTitle} (Page {r.pageNumber})
-                      </Link>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <Link to={`/resources/${r.resourceId}`} className="text-xs font-bold text-indigo-400 hover:underline flex items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">[{idx + 1}]</span>
+                          <FileText className="w-3.5 h-3.5" /> {r.resourceTitle} (Page {r.pageNumber})
+                        </Link>
+                        <span className="text-[11px] text-emerald-400 font-semibold">Match {(r.score * 100).toFixed(0)}%</span>
+                      </div>
                       <p className="text-xs text-slate-300 leading-relaxed">{r.content}</p>
                     </div>
                   ))}

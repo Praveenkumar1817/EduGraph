@@ -314,5 +314,172 @@ class EmbeddingService:
             chunks.append("\n\n".join(cur_units))
         return chunks
 
+    _QUERY_STOPWORDS = {
+        "what", "is", "are", "was", "were", "the", "a", "an", "in", "on", "of", "to",
+        "for", "and", "or", "how", "why", "when", "where", "which", "who", "whom",
+        "does", "do", "did", "can", "could", "would", "should", "explain", "define",
+        "describe", "between", "difference", "about", "with", "from", "by", "this", "that"
+    }
+
+    def _query_tokens(self, text: str) -> List[str]:
+        tokens = re.findall(r"[a-z0-9]+", text.lower())
+        return [t for t in tokens if t not in self._QUERY_STOPWORDS and (len(t) > 1 or t.isdigit())]
+
+    def _synthesize_with_ollama(self, query: str, numbered_passages: List[dict]) -> str:
+        """Ask local Ollama for a strictly grounded cited answer; return empty string if unavailable."""
+        try:
+            context_blocks = "\n\n".join(
+                f"[{p['index']}] ({p['resourceTitle']}, Page {p['pageNumber']}):\n{p['content'][:900]}"
+                for p in numbered_passages
+            )
+            prompt = (
+                "You are a strict academic study assistant. Answer the question using ONLY the numbered "
+                "source passages below. Do NOT use outside knowledge. Cite supporting passages inline like [1] or [2]. "
+                "If the passages do not contain enough information to answer, reply exactly: "
+                "\"Not covered in your uploaded materials.\"\n\n"
+                f"Question: {query}\n\n"
+                f"Sources:\n{context_blocks}\n\n"
+                "Grounded Answer (2-5 concise sentences):"
+            )
+            payload = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False}).encode("utf-8")
+            req = urllib.request.Request(OLLAMA_URL, data=payload, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                ans = (data.get("response") or "").strip()
+                if ans:
+                    return ans
+        except Exception:
+            pass
+        return ""
+
+    def answer_query(self, query: str, passages: List[dict]) -> dict:
+        """Synthesize a strictly grounded, cited answer from retrieved passages or abstain if unsupported."""
+        if not query or not query.strip() or not passages:
+            return {
+                "answer": "No relevant information was found in your uploaded materials.",
+                "grounded": False,
+                "confidence": 0.0,
+                "mode": "none",
+                "citations": []
+            }
+
+        q_tokens = set(self._query_tokens(query))
+        q_emb = self.generate_embedding(query)
+
+        # Extract candidate sentences with their source passage index
+        candidates = []
+        for idx, p in enumerate(passages[:6], start=1):
+            content = (p.get("content") or "").strip()
+            if not content:
+                continue
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", content) if len(s.strip().split()) >= 5]
+            if not sents:
+                sents = [content[:350]]
+            for s in sents[:12]:
+                candidates.append({
+                    "index": idx,
+                    "chunkId": p.get("chunkId"),
+                    "resourceId": p.get("resourceId"),
+                    "resourceTitle": p.get("resourceTitle", "Resource"),
+                    "pageNumber": p.get("pageNumber", 1),
+                    "sentence": s[:420],
+                    "passageScore": float(p.get("score") or 0.0),
+                })
+
+        if not candidates:
+            return {
+                "answer": "No relevant information was found in your uploaded materials.",
+                "grounded": False,
+                "confidence": 0.0,
+                "mode": "none",
+                "citations": []
+            }
+
+        sent_embs = self.generate_embeddings([c["sentence"] for c in candidates])
+        for c, emb in zip(candidates, sent_embs):
+            sem = self._cosine(q_emb, emb)
+            s_tokens = set(self._query_tokens(c["sentence"]))
+            lex = (len(q_tokens & s_tokens) / len(q_tokens)) if q_tokens else 0.0
+            c["semScore"] = sem
+            c["lexScore"] = lex
+            c["combinedScore"] = 0.65 * sem + 0.25 * lex + 0.10 * min(1.0, c["passageScore"])
+
+        candidates.sort(key=lambda x: x["combinedScore"], reverse=True)
+        best = candidates[0]
+
+        # Strict grounding gate: abstain rather than hallucinate or return unrelated text
+        if best["semScore"] < 0.36 and best["lexScore"] < 0.25:
+            return {
+                "answer": "Your uploaded materials do not contain a clear, grounded answer to this question.",
+                "grounded": False,
+                "confidence": round(max(0.0, best["combinedScore"]), 3),
+                "mode": "abstained",
+                "citations": []
+            }
+
+        # Select top 3 non-redundant sentences for extractive grounding & citation tracking
+        selected = []
+        seen_norm = set()
+        for c in candidates:
+            if c["combinedScore"] < max(0.32, best["combinedScore"] * 0.72):
+                continue
+            norm = re.sub(r"\W+", "", c["sentence"].lower())[:80]
+            if norm in seen_norm:
+                continue
+            seen_norm.add(norm)
+            selected.append(c)
+            if len(selected) >= 3:
+                break
+
+        used_indices = []
+        citations = []
+        for s in selected:
+            if s["index"] not in used_indices:
+                used_indices.append(s["index"])
+                citations.append({
+                    "index": s["index"],
+                    "chunkId": s["chunkId"],
+                    "resourceId": s["resourceId"],
+                    "resourceTitle": s["resourceTitle"],
+                    "pageNumber": s["pageNumber"],
+                })
+
+        numbered_for_llm = [
+            {
+                "index": i,
+                "resourceTitle": p.get("resourceTitle", "Resource"),
+                "pageNumber": p.get("pageNumber", 1),
+                "content": p.get("content", "")
+            }
+            for i, p in enumerate(passages[:5], start=1)
+        ]
+        llm_answer = self._synthesize_with_ollama(query, numbered_for_llm)
+        if llm_answer:
+            if "not covered in your uploaded materials" in llm_answer.lower():
+                return {
+                    "answer": "Your uploaded materials do not contain a clear, grounded answer to this question.",
+                    "grounded": False,
+                    "confidence": round(best["combinedScore"], 3),
+                    "mode": "ollama-abstained",
+                    "citations": []
+                }
+            return {
+                "answer": llm_answer,
+                "grounded": True,
+                "confidence": round(min(0.99, best["combinedScore"] * 1.15), 3),
+                "mode": "ollama-rag",
+                "citations": citations
+            }
+
+        # Extractive grounded answer (100% verbatim from sources, zero hallucination)
+        extractive_parts = [f"{s['sentence']} [{s['index']}]" for s in selected]
+        return {
+            "answer": " ".join(extractive_parts),
+            "grounded": True,
+            "confidence": round(min(0.99, best["combinedScore"] * 1.15), 3),
+            "mode": "extractive-grounded",
+            "citations": citations
+        }
+
 
 embedding_service = EmbeddingService()

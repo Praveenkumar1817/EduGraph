@@ -67,6 +67,36 @@ class SemanticChunkResponse(BaseModel):
     chunks: List[str]
 
 
+class PassageInput(BaseModel):
+    chunkId: str | None = None
+    resourceId: str | None = None
+    resourceTitle: str = "Resource"
+    pageNumber: int = 1
+    content: str
+    score: float = 0.0
+
+
+class AnswerQueryRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    passages: List[PassageInput] = []
+
+
+class CitationOutput(BaseModel):
+    index: int
+    chunkId: str | None = None
+    resourceId: str | None = None
+    resourceTitle: str
+    pageNumber: int
+
+
+class AnswerQueryResponse(BaseModel):
+    answer: str
+    grounded: bool
+    confidence: float
+    mode: str
+    citations: List[CitationOutput]
+
+
 @router.post(
     "/generate",
     response_model=EmbeddingResponse
@@ -232,3 +262,18 @@ def semantic_chunk(request: SemanticChunkRequest):
     except Exception as exc:
         logger.error("Semantic chunking failed: %s", exc)
         raise HTTPException(status_code=500, detail="Failed to chunk text")
+
+
+@router.post(
+    "/answer",
+    response_model=AnswerQueryResponse
+)
+def answer_query(request: AnswerQueryRequest):
+    try:
+        return embedding_service.answer_query(
+            request.query,
+            [p.model_dump() for p in request.passages]
+        )
+    except Exception as exc:
+        logger.error("Grounded answer synthesis failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to synthesize grounded answer")

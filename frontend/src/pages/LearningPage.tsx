@@ -180,6 +180,35 @@ export default function LearningPage() {
 
           {searchResults && (
             <div className="space-y-4">
+              {searchResults.answer && (
+                <div className={`rounded-xl p-4 border ${searchResults.grounded ? 'bg-indigo-950/35 border-indigo-500/35' : 'bg-amber-950/25 border-amber-500/30'}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${searchResults.grounded ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
+                      {searchResults.grounded ? 'Grounded Answer' : 'Not Covered in Notes'}
+                    </span>
+                    {typeof searchResults.confidence === 'number' && searchResults.confidence > 0 && (
+                      <span className="text-xs text-slate-400">
+                        Confidence: <strong className="text-slate-200">{Math.round(searchResults.confidence * 100)}%</strong>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm text-slate-100 leading-relaxed">{searchResults.answer}</p>
+                  {searchResults.citations?.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-slate-800/70">
+                      {searchResults.citations.map((cit: any) => (
+                        <Link
+                          key={`${cit.index}-${cit.chunkId}`}
+                          to={`/resources/${cit.resourceId}`}
+                          className="text-xs px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-indigo-300 hover:border-indigo-400"
+                        >
+                          [{cit.index}] {cit.resourceTitle} • p.{cit.pageNumber}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {searchResults.relatedConcepts?.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-slate-800/80">
                   <span className="text-xs font-semibold uppercase text-slate-500 mr-1">Graph Concepts:</span>
@@ -199,11 +228,12 @@ export default function LearningPage() {
                 <p className="text-sm text-slate-400">No matching passages found in your uploaded resources.</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {searchResults.results.map((r: any) => (
+                  {searchResults.results.map((r: any, idx: number) => (
                     <div key={r.chunkId} className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-2">
                           <Link to={`/resources/${r.resourceId}`} className="text-sm font-bold text-indigo-400 hover:underline flex items-center gap-1.5">
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">[{idx + 1}]</span>
                             <FileText className="w-4 h-4" />
                             {r.resourceTitle}
                           </Link>

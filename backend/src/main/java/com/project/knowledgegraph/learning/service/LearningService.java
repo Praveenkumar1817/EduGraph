@@ -104,40 +104,138 @@ public class LearningService {
         );
     }
 
+    private static final Set<String> QUERY_STOPWORDS = Set.of(
+            "what", "is", "are", "was", "were", "the", "a", "an", "in", "on", "of", "to",
+            "for", "and", "or", "how", "why", "when", "where", "which", "who", "whom",
+            "does", "do", "did", "can", "could", "would", "should", "explain", "define",
+            "describe", "between", "difference", "about", "with", "from", "by", "this", "that"
+    );
+
+    private List<String> extractQueryTokens(String queryText) {
+        if (queryText == null) return List.of();
+        String[] parts = queryText.toLowerCase().split("[^a-z0-9]+");
+        List<String> tokens = new ArrayList<>();
+        for (String p : parts) {
+            if (!p.isEmpty() && !QUERY_STOPWORDS.contains(p) && (p.length() > 1 || Character.isDigit(p.charAt(0)))) {
+                if (!tokens.contains(p)) tokens.add(p);
+            }
+        }
+        return tokens;
+    }
+
     public Map<String, Object> hybridSearch(String queryText) {
         List<Double> queryEmbedding = aiServiceClient.generateEmbedding(queryText);
         if (queryEmbedding == null || queryEmbedding.isEmpty()) {
-            return Map.of("query", queryText, "results", List.of(), "relatedConcepts", List.of());
+            return Map.of(
+                    "query", queryText,
+                    "answer", "AI service is unavailable to process this query.",
+                    "grounded", false,
+                    "confidence", 0.0,
+                    "citations", List.of(),
+                    "results", List.of(),
+                    "relatedConcepts", List.of()
+            );
         }
 
-        List<Map<String, Object>> chunks = new ArrayList<>(
+        List<String> queryTokens = extractQueryTokens(queryText);
+        String lowerQuery = queryText.toLowerCase();
+
+        // 1. Vector retrieval (top 20 candidates)
+        List<Map<String, Object>> vectorCandidates = new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (ch:Chunk)
                         WHERE ch.embedding IS NOT NULL
-                        WITH ch, vector.similarity.cosine($embedding, ch.embedding) AS score
-                        WHERE score > 0.25
-                        WITH ch, score
-                        ORDER BY score DESC
-                        LIMIT 8
+                        WITH ch, vector.similarity.cosine($embedding, ch.embedding) AS semScore
+                        WHERE semScore > 0.25
+                        ORDER BY semScore DESC
+                        LIMIT 20
                         OPTIONAL MATCH (r:Resource {id: ch.resourceId})
                         OPTIONAL MATCH (ch)-[:MENTIONS]->(c:Concept)
                         RETURN ch.id AS chunkId,
                                ch.content AS content,
                                ch.pageNumber AS pageNumber,
-                               round(score * 1000.0) / 1000.0 AS score,
+                               semScore AS semScore,
                                r.id AS resourceId,
                                coalesce(r.title, 'Unknown Resource') AS resourceTitle,
                                coalesce(r.topic, 'General') AS topic,
                                r.url AS resourceUrl,
                                collect(DISTINCT c.name) AS concepts
-                        ORDER BY score DESC
                         """)
                         .bind(queryEmbedding).to("embedding")
                         .fetch()
                         .all()
         );
 
-        // 1-hop graph expansion to related concepts
+        // 2. Lexical + Graph Concept retrieval for exact technical terms (e.g., 2PL, B-Tree, ACID)
+        List<Map<String, Object>> lexicalCandidates = queryTokens.isEmpty() ? List.of() : new ArrayList<>(
+                neo4jClient.query("""
+                        MATCH (ch:Chunk)
+                        OPTIONAL MATCH (ch)-[:MENTIONS]->(c:Concept)
+                        WITH ch, collect(DISTINCT c.name) AS concepts
+                        WHERE any(tok IN $tokens WHERE toLower(coalesce(ch.content, '')) CONTAINS tok
+                               OR any(cn IN concepts WHERE toLower(cn) CONTAINS tok))
+                        OPTIONAL MATCH (r:Resource {id: ch.resourceId})
+                        RETURN ch.id AS chunkId,
+                               ch.content AS content,
+                               ch.pageNumber AS pageNumber,
+                               CASE WHEN ch.embedding IS NOT NULL
+                                    THEN vector.similarity.cosine($embedding, ch.embedding)
+                                    ELSE 0.0 END AS semScore,
+                               r.id AS resourceId,
+                               coalesce(r.title, 'Unknown Resource') AS resourceTitle,
+                               coalesce(r.topic, 'General') AS topic,
+                               r.url AS resourceUrl,
+                               concepts
+                        LIMIT 12
+                        """)
+                        .bind(queryTokens).to("tokens")
+                        .bind(queryEmbedding).to("embedding")
+                        .fetch()
+                        .all()
+        );
+
+        // 3. Merge and compute hybrid score (semantic + lexical + graph concept boost)
+        Map<String, Map<String, Object>> merged = new LinkedHashMap<>();
+        for (Map<String, Object> row : vectorCandidates) {
+            merged.put(String.valueOf(row.get("chunkId")), new LinkedHashMap<>(row));
+        }
+        for (Map<String, Object> row : lexicalCandidates) {
+            merged.putIfAbsent(String.valueOf(row.get("chunkId")), new LinkedHashMap<>(row));
+        }
+
+        List<Map<String, Object>> rankedChunks = new ArrayList<>();
+        for (Map<String, Object> row : merged.values()) {
+            double semScore = row.get("semScore") instanceof Number n ? n.doubleValue() : 0.0;
+            String contentLower = String.valueOf(row.getOrDefault("content", "")).toLowerCase();
+
+            double lexOverlap = 0.0;
+            if (!queryTokens.isEmpty()) {
+                long hits = queryTokens.stream().filter(contentLower::contains).count();
+                lexOverlap = (double) hits / queryTokens.size();
+            }
+
+            @SuppressWarnings("unchecked")
+            List<String> concepts = (List<String>) row.getOrDefault("concepts", List.of());
+            boolean conceptMatch = concepts != null && concepts.stream()
+                    .filter(Objects::nonNull)
+                    .map(String::toLowerCase)
+                    .anyMatch(cn -> lowerQuery.contains(cn) || queryTokens.stream().anyMatch(cn::contains));
+
+            double hybridScore = 0.60 * semScore + 0.25 * lexOverlap + (conceptMatch ? 0.15 : 0.0);
+            if (hybridScore < 0.26) continue;
+
+            row.put("score", Math.round(hybridScore * 1000.0) / 1000.0);
+            row.remove("semScore");
+            rankedChunks.add(row);
+        }
+
+        rankedChunks.sort((a, b) -> Double.compare(
+                ((Number) b.get("score")).doubleValue(),
+                ((Number) a.get("score")).doubleValue()
+        ));
+        List<Map<String, Object>> chunks = rankedChunks.size() > 6 ? rankedChunks.subList(0, 6) : rankedChunks;
+
+        // 4. 1-hop graph expansion to related concepts
         List<Map<String, Object>> relatedConcepts = new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (ch:Chunk)
@@ -158,10 +256,28 @@ public class LearningService {
                         .all()
         );
 
+        // 5. Synthesize strictly grounded, cited answer
+        Map<String, Object> synthesized = aiServiceClient.answerQuery(queryText, chunks);
+
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("query", queryText);
         response.put("results", chunks);
         response.put("relatedConcepts", relatedConcepts);
+        if (synthesized != null) {
+            response.put("answer", synthesized.getOrDefault("answer", ""));
+            response.put("grounded", synthesized.getOrDefault("grounded", false));
+            response.put("confidence", synthesized.getOrDefault("confidence", 0.0));
+            response.put("answerMode", synthesized.getOrDefault("mode", "extractive-grounded"));
+            response.put("citations", synthesized.getOrDefault("citations", List.of()));
+        } else {
+            response.put("answer", chunks.isEmpty()
+                    ? "No matching passages found in your uploaded materials."
+                    : "Retrieved matching passages below.");
+            response.put("grounded", !chunks.isEmpty());
+            response.put("confidence", chunks.isEmpty() ? 0.0 : chunks.get(0).get("score"));
+            response.put("answerMode", "fallback");
+            response.put("citations", List.of());
+        }
 
         for (Map<String, Object> rc : relatedConcepts) {
             recordBehavior("SEARCH", String.valueOf(rc.get("id")), String.valueOf(rc.get("name")), queryText);
