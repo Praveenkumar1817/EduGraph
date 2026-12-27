@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.analysis.service;
 
+import com.project.knowledgegraph.learning.service.GraphMetricsService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
@@ -11,10 +12,15 @@ public class KnowledgeAnalysisService {
 
     private final Neo4jClient neo4jClient;
     private final AiServiceClient aiServiceClient;
+    private final GraphMetricsService graphMetricsService;
 
-    public KnowledgeAnalysisService(Neo4jClient neo4jClient, AiServiceClient aiServiceClient) {
+    public KnowledgeAnalysisService(
+            Neo4jClient neo4jClient,
+            AiServiceClient aiServiceClient,
+            GraphMetricsService graphMetricsService) {
         this.neo4jClient = neo4jClient;
         this.aiServiceClient = aiServiceClient;
+        this.graphMetricsService = graphMetricsService;
     }
 
     public Map<String, Object> getAnalysisOverview() {
@@ -207,6 +213,8 @@ public class KnowledgeAnalysisService {
                 ? (int) Math.round((highCount * 100.0) / multiSourceTotal)
                 : (singleSourceCount > 0 ? 100 : 0);
 
+        List<Map<String, Object>> suggestedPrerequisites = inferDirectedPrerequisites();
+
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("totalResources", countsRow.get("totalResources"));
         summary.put("totalChunks", countsRow.get("totalChunks"));
@@ -217,6 +225,7 @@ public class KnowledgeAnalysisService {
         summary.put("contestedCount", contestedCount);
         summary.put("orphanCount", orphanCount);
         summary.put("missingLinksCount", missingLinks.size());
+        summary.put("suggestedPrerequisitesCount", suggestedPrerequisites.size());
         summary.put("weaklyConnectedCount", weaklyConnected.size());
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -227,7 +236,264 @@ public class KnowledgeAnalysisService {
         result.put("knowledgeGaps", knowledgeGaps);
         result.put("weaklyConnected", weaklyConnected);
         result.put("missingLinks", missingLinks);
+        result.put("suggestedPrerequisites", suggestedPrerequisites);
         return result;
+    }
+
+    /**
+     * Multi-Criteria Directed Prerequisite Inference (CourseMapper / IJCKG 2025):
+     * Combines Textbook Order Asymmetry + Definitional Asymmetry + Co-occurrence,
+     * filtered by a DFS Cycle Guard to guarantee a valid DAG.
+     */
+    public List<Map<String, Object>> inferDirectedPrerequisites() {
+        Collection<Map<String, Object>> mentionRows = neo4jClient.query("""
+                MATCH (ch:Chunk)-[:MENTIONS]->(c:Concept)
+                RETURN ch.id AS chunkId,
+                       ch.resourceId AS resourceId,
+                       coalesce(ch.pageNumber, 1) AS pageNumber,
+                       coalesce(ch.content, '') AS content,
+                       c.id AS conceptId,
+                       c.name AS conceptName
+                """).fetch().all();
+
+        Collection<Map<String, Object>> existingEdges = neo4jClient.query("""
+                MATCH (u:Concept)-[r:PREREQUISITE_OF|RELATED_TO|PART_OF|SIMILAR_TO]->(v:Concept)
+                RETURN u.id AS src, v.id AS dst, type(r) AS relType
+                """).fetch().all();
+
+        Set<String> connectedPairs = new HashSet<>();
+        Map<String, Set<String>> prereqAdj = new HashMap<>();
+        for (Map<String, Object> e : existingEdges) {
+            String u = String.valueOf(e.get("src"));
+            String v = String.valueOf(e.get("dst"));
+            String relType = String.valueOf(e.get("relType"));
+            connectedPairs.add(u + "->" + v);
+            connectedPairs.add(v + "->" + u);
+            if ("PREREQUISITE_OF".equals(relType)) {
+                prereqAdj.computeIfAbsent(u, k -> new HashSet<>()).add(v);
+            }
+        }
+
+        // Index mentions by resource and by chunk
+        Map<String, String> conceptNames = new HashMap<>();
+        // resourceId -> conceptId -> minPage
+        Map<String, Map<String, Integer>> minPageByRes = new HashMap<>();
+        // chunkId -> set of conceptIds
+        Map<String, Set<String>> conceptsInChunk = new HashMap<>();
+        // chunkId -> text
+        Map<String, String> chunkText = new HashMap<>();
+
+        for (Map<String, Object> r : mentionRows) {
+            String cid = String.valueOf(r.get("conceptId"));
+            String cname = String.valueOf(r.get("conceptName"));
+            String resId = r.get("resourceId") != null ? String.valueOf(r.get("resourceId")) : "";
+            String chunkId = String.valueOf(r.get("chunkId"));
+            int page = r.get("pageNumber") instanceof Number n ? n.intValue() : 1;
+            String content = String.valueOf(r.get("content"));
+
+            conceptNames.put(cid, cname);
+            chunkText.put(chunkId, content);
+            conceptsInChunk.computeIfAbsent(chunkId, k -> new HashSet<>()).add(cid);
+            if (!resId.isEmpty()) {
+                minPageByRes.computeIfAbsent(resId, k -> new HashMap<>())
+                        .merge(cid, page, Math::min);
+            }
+        }
+
+        // Pairwise directional statistics
+        // key: "A->B"
+        Map<String, Integer> orderWins = new HashMap<>();
+        Map<String, Integer> sharedResCount = new HashMap<>();
+        for (Map<String, Integer> resConcepts : minPageByRes.values()) {
+            List<String> cids = new ArrayList<>(resConcepts.keySet());
+            for (int i = 0; i < cids.size(); i++) {
+                for (int j = i + 1; j < cids.size(); j++) {
+                    String a = cids.get(i);
+                    String b = cids.get(j);
+                    if (connectedPairs.contains(a + "->" + b)) continue;
+                    int pa = resConcepts.get(a);
+                    int pb = resConcepts.get(b);
+                    sharedResCount.merge(a + "->" + b, 1, Integer::sum);
+                    sharedResCount.merge(b + "->" + a, 1, Integer::sum);
+                    if (pa < pb) {
+                        orderWins.merge(a + "->" + b, 1, Integer::sum);
+                    } else if (pb < pa) {
+                        orderWins.merge(b + "->" + a, 1, Integer::sum);
+                    }
+                }
+            }
+        }
+
+        // Definitional asymmetry & co-occurrence
+        Map<String, Integer> defCitations = new HashMap<>(); // "A->B" means B's definition cites A
+        Map<String, Integer> coOccCount = new HashMap<>();
+        for (Map.Entry<String, Set<String>> entry : conceptsInChunk.entrySet()) {
+            List<String> cids = new ArrayList<>(entry.getValue());
+            if (cids.size() < 2) continue;
+            String lower = chunkText.getOrDefault(entry.getKey(), "").toLowerCase(Locale.ROOT);
+            boolean hasDefCue = lower.contains("is a ") || lower.contains("is an ")
+                    || lower.contains("defined as") || lower.contains("refers to")
+                    || lower.contains("consists of") || lower.contains("depends on")
+                    || lower.contains("requires ") || lower.contains("uses ");
+
+            for (int i = 0; i < cids.size(); i++) {
+                for (int j = 0; j < cids.size(); j++) {
+                    if (i == j) continue;
+                    String a = cids.get(i);
+                    String b = cids.get(j);
+                    if (connectedPairs.contains(a + "->" + b)) continue;
+                    coOccCount.merge(a + "->" + b, 1, Integer::sum);
+                    if (hasDefCue) {
+                        String bName = conceptNames.getOrDefault(b, "").toLowerCase(Locale.ROOT);
+                        int posB = !bName.isEmpty() ? lower.indexOf(bName) : -1;
+                        if (posB >= 0 && posB < 140) {
+                            defCitations.merge(a + "->" + b, 1, Integer::sum);
+                        }
+                    }
+                }
+            }
+        }
+
+        Set<String> candidateKeys = new HashSet<>();
+        candidateKeys.addAll(sharedResCount.keySet());
+        candidateKeys.addAll(coOccCount.keySet());
+
+        List<Map<String, Object>> scored = new ArrayList<>();
+        Set<String> seenUndirected = new HashSet<>();
+        for (String key : candidateKeys) {
+            String[] parts = key.split("->");
+            if (parts.length != 2) continue;
+            String a = parts[0];
+            String b = parts[1];
+            String undir = a.compareTo(b) < 0 ? a + "|" + b : b + "|" + a;
+            if (!seenUndirected.add(undir)) continue;
+
+            double sAB = scoreDirection(a, b, orderWins, sharedResCount, defCitations, coOccCount);
+            double sBA = scoreDirection(b, a, orderWins, sharedResCount, defCitations, coOccCount);
+
+            String src = sAB >= sBA ? a : b;
+            String dst = sAB >= sBA ? b : a;
+            double bestScore = Math.max(sAB, sBA);
+            double oppScore = Math.min(sAB, sBA);
+
+            if (bestScore < 0.35 || (bestScore - oppScore) < 0.08) continue;
+
+            String fwd = src + "->" + dst;
+            String rev = dst + "->" + src;
+            int ordW = orderWins.getOrDefault(fwd, 0);
+            int ordOpp = orderWins.getOrDefault(rev, 0);
+            int shRes = Math.max(1, sharedResCount.getOrDefault(fwd, 0));
+            int defW = defCitations.getOrDefault(fwd, 0);
+            int defOpp = defCitations.getOrDefault(rev, 0);
+            int coOcc = coOccCount.getOrDefault(fwd, 0);
+
+            Map<String, Object> cand = new LinkedHashMap<>();
+            cand.put("sourceId", src);
+            cand.put("sourceName", conceptNames.getOrDefault(src, src));
+            cand.put("targetId", dst);
+            cand.put("targetName", conceptNames.getOrDefault(dst, dst));
+            cand.put("confidence", Math.round(bestScore * 1000.0) / 1000.0);
+            cand.put("confidencePct", (int) Math.min(99, Math.round(bestScore * 100.0)));
+            cand.put("earlierPageDocs", ordW);
+            cand.put("laterPageDocs", ordOpp);
+            cand.put("sharedResources", shRes);
+            cand.put("definitionalRefs", defW);
+            cand.put("reverseDefinitionalRefs", defOpp);
+            cand.put("coOccurrences", coOcc);
+            cand.put("rationale", String.format(
+                    "Order asymmetry (%d/%d docs earlier) • Definitional refs (%d vs %d)",
+                    ordW, shRes, defW, defOpp
+            ));
+            scored.add(cand);
+        }
+
+        scored.sort((x, y) -> Double.compare(
+                ((Number) y.get("confidence")).doubleValue(),
+                ((Number) x.get("confidence")).doubleValue()
+        ));
+
+        // Cycle Guard (DFS): only keep edges that preserve a valid DAG
+        List<Map<String, Object>> dagSafe = new ArrayList<>();
+        for (Map<String, Object> cand : scored) {
+            String src = String.valueOf(cand.get("sourceId"));
+            String dst = String.valueOf(cand.get("targetId"));
+            if (!hasDirectedPath(dst, src, prereqAdj)) {
+                prereqAdj.computeIfAbsent(src, k -> new HashSet<>()).add(dst);
+                dagSafe.add(cand);
+                if (dagSafe.size() >= 12) break;
+            }
+        }
+        return dagSafe;
+    }
+
+    private double scoreDirection(
+            String a,
+            String b,
+            Map<String, Integer> orderWins,
+            Map<String, Integer> sharedResCount,
+            Map<String, Integer> defCitations,
+            Map<String, Integer> coOccCount) {
+        String fwd = a + "->" + b;
+        String rev = b + "->" + a;
+        int shRes = Math.max(1, sharedResCount.getOrDefault(fwd, 0));
+        double orderAsym = Math.max(0.0, (orderWins.getOrDefault(fwd, 0) - orderWins.getOrDefault(rev, 0)) / (double) shRes);
+
+        int dFwd = defCitations.getOrDefault(fwd, 0);
+        int dRev = defCitations.getOrDefault(rev, 0);
+        double defAsym = (dFwd + dRev) > 0 ? Math.max(0.0, (dFwd - dRev) / (double) (dFwd + dRev)) : 0.0;
+
+        double coOccSupport = Math.min(1.0, coOccCount.getOrDefault(fwd, 0) / 3.0);
+        return 0.45 * orderAsym + 0.35 * defAsym + 0.20 * coOccSupport;
+    }
+
+    public boolean hasDirectedPath(String start, String target, Map<String, Set<String>> adj) {
+        if (start.equals(target)) return true;
+        Set<String> visited = new HashSet<>();
+        Deque<String> stack = new ArrayDeque<>();
+        stack.push(start);
+        while (!stack.isEmpty()) {
+            String cur = stack.pop();
+            if (!visited.add(cur)) continue;
+            for (String nxt : adj.getOrDefault(cur, Set.of())) {
+                if (nxt.equals(target)) return true;
+                if (!visited.contains(nxt)) stack.push(nxt);
+            }
+        }
+        return false;
+    }
+
+    public boolean approvePrerequisiteLink(String sourceId, String targetId, Double confidence) {
+        if (sourceId == null || targetId == null || sourceId.equals(targetId)) return false;
+
+        // Server-side Cycle Guard check against current Neo4j PREREQUISITE_OF graph
+        Collection<Map<String, Object>> edges = neo4jClient.query("""
+                MATCH (u:Concept)-[:PREREQUISITE_OF]->(v:Concept)
+                RETURN u.id AS src, v.id AS dst
+                """).fetch().all();
+        Map<String, Set<String>> adj = new HashMap<>();
+        for (Map<String, Object> e : edges) {
+            adj.computeIfAbsent(String.valueOf(e.get("src")), k -> new HashSet<>())
+                    .add(String.valueOf(e.get("dst")));
+        }
+        if (hasDirectedPath(targetId, sourceId, adj)) {
+            return false;
+        }
+
+        double conf = confidence != null ? Math.max(0.1, Math.min(1.0, confidence)) : 0.85;
+        neo4jClient.query("""
+                MATCH (c1:Concept {id: $sourceId}), (c2:Concept {id: $targetId})
+                MERGE (c1)-[r:PREREQUISITE_OF]->(c2)
+                SET r.weight = 1.0,
+                    r.relationConfidence = $conf,
+                    r.source = 'MULTI_CRITERIA_INFERRED'
+                """)
+                .bind(sourceId).to("sourceId")
+                .bind(targetId).to("targetId")
+                .bind(conf).to("conf")
+                .run();
+
+        graphMetricsService.refreshGraphMetrics();
+        return true;
     }
 
     public void approveRelatedLink(String sourceId, String targetId) {

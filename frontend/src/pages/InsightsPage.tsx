@@ -110,6 +110,15 @@ export default function InsightsPage() {
     }
   };
 
+  const handleApprovePrerequisite = async (sourceId: string, targetId: string, confidence: number) => {
+    try {
+      await axios.post('/api/analysis/prerequisites/approve', { sourceId, targetId, confidence });
+      fetchOverview();
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Could not approve prerequisite.');
+    }
+  };
+
   useEffect(() => {
     fetchOverview();
   }, []);
@@ -396,6 +405,46 @@ export default function InsightsPage() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Inferred Directed Prerequisites (Multi-Criteria + Cycle Guard) */}
+        <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 className="text-xl font-bold text-white flex items-center gap-2">
+              <GitBranch className="w-5 h-5 text-indigo-400" />
+              Inferred Directed Prerequisites ({(data?.suggestedPrerequisites || []).length})
+            </h2>
+            <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+              Textbook Order + Definitional Asymmetry • DAG Cycle-Guarded
+            </span>
+          </div>
+          {(!data?.suggestedPrerequisites || data.suggestedPrerequisites.length === 0) ? (
+            <p className="text-sm text-slate-400">No new directed prerequisite edges inferred yet. Upload multi-page textbooks or lecture notes to discover curriculum order.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {data.suggestedPrerequisites.map((sp: any, idx: number) => (
+                <div key={idx} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-4">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-white truncate">
+                        {sp.sourceName} &rarr; {sp.targetName}
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">
+                        {sp.confidencePct}% conf
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-400">{sp.rationale}</div>
+                  </div>
+                  <button
+                    onClick={() => handleApprovePrerequisite(sp.sourceId, sp.targetId, sp.confidence)}
+                    className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 transition-colors"
+                  >
+                    + Approve PREREQ
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Suggested Missing Relationships (Co-Occurrence) */}

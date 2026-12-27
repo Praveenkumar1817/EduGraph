@@ -33,6 +33,21 @@ public class KnowledgeAnalysisController {
         return ResponseEntity.ok().build();
     }
 
+    @PostMapping("/prerequisites/approve")
+    public ResponseEntity<Map<String, Object>> approvePrerequisite(@RequestBody Map<String, Object> payload) {
+        String sourceId = payload.get("sourceId") != null ? String.valueOf(payload.get("sourceId")) : null;
+        String targetId = payload.get("targetId") != null ? String.valueOf(payload.get("targetId")) : null;
+        Double confidence = payload.get("confidence") instanceof Number n ? n.doubleValue() : 0.85;
+        if (sourceId == null || targetId == null || sourceId.equals(targetId)) {
+            return ResponseEntity.badRequest().body(Map.of("approved", false, "error", "Invalid source or target"));
+        }
+        boolean ok = analysisService.approvePrerequisiteLink(sourceId, targetId, confidence);
+        if (!ok) {
+            return ResponseEntity.status(409).body(Map.of("approved", false, "error", "Cycle Guard blocked this edge (would create a cycle)"));
+        }
+        return ResponseEntity.ok(Map.of("approved", true));
+    }
+
     @PostMapping("/conflicts/review")
     public ResponseEntity<Void> reviewConflict(@RequestBody Map<String, String> payload) {
         String chunkAId = payload.get("chunkAId");
