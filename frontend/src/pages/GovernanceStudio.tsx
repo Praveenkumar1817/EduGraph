@@ -168,6 +168,24 @@ export default function GovernanceStudio() {
     }
   };
 
+  const handleDeleteMaterial = async (fileName: string, section: string) => {
+    if (!selectedCourseId) return;
+    if (!window.confirm(`Remove "${fileName}" (${section}) from this course?`)) return;
+    setLoading(true);
+    try {
+      const res = await axios.delete(`/api/governance/courses/${selectedCourseId}/materials`, {
+        params: { fileName, section }
+      });
+      setCourseDetails(res.data);
+      loadCourses();
+    } catch (err) {
+      console.error(err);
+      alert('Failed to remove faculty material.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleLoadSampleDemo = async () => {
     setCreatingCourse(true);
     try {
@@ -457,9 +475,19 @@ export default function GovernanceStudio() {
                     <div className="mt-4 pt-4 border-t border-slate-800 space-y-1.5">
                       <div className="text-xs font-semibold text-slate-400">Uploaded Faculty Materials</div>
                       {courseDetails.materials.map((m: any, idx: number) => (
-                        <div key={idx} className="flex justify-between text-xs text-slate-300 bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-800">
+                        <div key={idx} className="flex items-center justify-between text-xs text-slate-300 bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-800">
                           <span className="truncate">{m.section} • {m.fileName}</span>
-                          <span className="text-slate-500 shrink-0 ml-2">{m.slideCount} slides/pages</span>
+                          <div className="flex items-center gap-2 shrink-0 ml-2">
+                            <span className="text-slate-500">{m.slideCount} slides/pages</span>
+                            <button
+                              onClick={() => handleDeleteMaterial(m.fileName, m.section)}
+                              disabled={loading}
+                              title="Remove material"
+                              className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors disabled:opacity-50"
+                            >
+                              <Trash className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>

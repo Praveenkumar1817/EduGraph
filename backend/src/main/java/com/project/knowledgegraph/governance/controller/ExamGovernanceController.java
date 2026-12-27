@@ -77,4 +77,12 @@ public class ExamGovernanceController {
         governanceService.deleteCourse(courseId);
         return ResponseEntity.ok().build();
     }
+
+    @DeleteMapping("/courses/{courseId}/materials")
+    public ResponseEntity<Map<String, Object>> deleteCourseMaterial(
+            @PathVariable String courseId,
+            @RequestParam("fileName") String fileName,
+            @RequestParam(value = "section", required = false) String section) {
+        return ResponseEntity.ok(governanceService.deleteCourseMaterial(courseId, fileName, section));
+    }
 }

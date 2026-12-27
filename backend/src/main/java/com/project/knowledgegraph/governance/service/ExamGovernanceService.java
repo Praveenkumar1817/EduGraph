@@ -458,6 +458,19 @@ public class ExamGovernanceService {
                 .run();
     }
 
+    public Map<String, Object> deleteCourseMaterial(String courseId, String fileName, String sectionLabel) {
+        neo4jClient.query("""
+                MATCH (m:ObeMaterial {courseId: $courseId, fileName: $fileName})
+                WHERE $section IS NULL OR $section = '' OR m.sectionLabel = $section
+                DETACH DELETE m
+                """)
+                .bind(courseId).to("courseId")
+                .bind(fileName).to("fileName")
+                .bind(sectionLabel == null ? "" : sectionLabel).to("section")
+                .run();
+        return getCourseDetails(courseId);
+    }
+
     private List<String> extractPages(MultipartFile file) throws IOException {
         String name = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(Locale.ROOT) : "";
         List<String> pages = new ArrayList<>();
