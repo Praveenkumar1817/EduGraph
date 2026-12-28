@@ -74,6 +74,23 @@ class MicroQuizResponse(BaseModel):
     questions: List[MicroQuizQuestion]
 
 
+class VerifyExplanationRequest(BaseModel):
+    conceptId: str
+    conceptName: str
+    explanation: str = Field(..., min_length=3)
+    chunks: List[ChunkInput] = []
+
+
+class VerifyExplanationResponse(BaseModel):
+    conceptId: str
+    conceptName: str
+    comprehensionScore: float
+    verdict: str
+    coveredPoints: List[str]
+    missingPoints: List[str]
+    misconceptions: List[str]
+
+
 def _cosine(a: List[float], b: List[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
@@ -249,4 +266,83 @@ def generate_micro_quiz(request: MicroQuizRequest):
         conceptId=request.conceptId,
         conceptName=request.conceptName,
         questions=questions
+    )
+
+
+@router.post("/verify-explanation", response_model=VerifyExplanationResponse)
+def verify_explanation(request: VerifyExplanationRequest):
+    """Verify student's free-text explanation against ground-truth chunks using semantic + DeBERTa-v3 NLI."""
+    if not request.chunks:
+        raise HTTPException(status_code=400, detail="No source chunks linked to this concept.")
+
+    # Extract up to 6 key ground-truth sentences from linked chunks
+    key_facts = []
+    for ch in request.chunks[:4]:
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", ch.content) if 30 <= len(s.strip()) <= 260]
+        for s in sents:
+            key_facts.append((s, ch))
+            if len(key_facts) >= 6:
+                break
+        if len(key_facts) >= 6:
+            break
+
+    if not key_facts:
+        key_facts = [(request.chunks[0].content[:220], request.chunks[0])]
+
+    exp_emb = embedding_service.generate_embedding(request.explanation)
+    fact_texts = [f[0] for f in key_facts]
+    fact_embs = embedding_service.generate_embeddings(fact_texts)
+
+    covered: List[str] = []
+    missing: List[str] = []
+    misconceptions: List[str] = []
+
+    nli_results = []
+    try:
+        pairs = [(f_text, request.explanation) for f_text in fact_texts]
+        nli_results = embedding_service._batch_nli(pairs)
+    except Exception as exc:
+        logger.warning("NLI unavailable in verify_explanation, using semantic fallback: %s", exc)
+
+    for idx, (f_text, ch) in enumerate(key_facts):
+        sim = _cosine(exp_emb, fact_embs[idx])
+        cite = f"({ch.resourceTitle}, p.{ch.pageNumber})"
+        if idx < len(nli_results):
+            scores = nli_results[idx]["scores"]
+            contra = scores.get("CONTRADICTION", 0.0)
+            entail = scores.get("ENTAILMENT", 0.0)
+            if contra >= 0.45:
+                misconceptions.append(f"Contradicts {cite}: \"{f_text[:140]}\"")
+            elif entail >= 0.35 or sim >= 0.58:
+                covered.append(f"{f_text[:140]} {cite}")
+            else:
+                missing.append(f"{f_text[:140]} {cite}")
+        else:
+            if sim >= 0.56:
+                covered.append(f"{f_text[:140]} {cite}")
+            else:
+                missing.append(f"{f_text[:140]} {cite}")
+
+    total = max(1, len(key_facts))
+    raw_score = (len(covered) / total) - (0.35 * len(misconceptions) / total)
+    # Also credit semantic alignment if student paraphrased concisely
+    max_sim = max((_cosine(exp_emb, fe) for fe in fact_embs), default=0.0)
+    if max_sim >= 0.62 and not misconceptions:
+        raw_score = max(raw_score, 0.70)
+
+    comp_score = round(max(0.05, min(0.98, raw_score)), 3)
+    verdict = "STRONG" if comp_score >= 0.75 and not misconceptions else (
+        "MISCONCEPTION_DETECTED" if misconceptions else (
+            "PARTIAL" if comp_score >= 0.40 else "MISSING_KEY_CONCEPTS"
+        )
+    )
+
+    return VerifyExplanationResponse(
+        conceptId=request.conceptId,
+        conceptName=request.conceptName,
+        comprehensionScore=comp_score,
+        verdict=verdict,
+        coveredPoints=covered[:4],
+        missingPoints=missing[:4],
+        misconceptions=misconceptions[:3]
     )

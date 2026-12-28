@@ -37,6 +37,12 @@ export default function LearningPage() {
   const [simDays, setSimDays] = useState<number>(14);
   const [simResult, setSimResult] = useState<any>(null);
   const [simulating, setSimulating] = useState(false);
+  const [diagSession, setDiagSession] = useState<any>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [explainTarget, setExplainTarget] = useState<{ id: string; name: string } | null>(null);
+  const [explainText, setExplainText] = useState('');
+  const [explainResult, setExplainResult] = useState<any>(null);
+  const [explaining, setExplaining] = useState(false);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any>(null);
   const [searching, setSearching] = useState(false);
@@ -130,6 +136,55 @@ export default function LearningPage() {
       console.error(err);
     } finally {
       setSimulating(false);
+    }
+  };
+
+  const handleStartDiagnostic = async () => {
+    setDiagLoading(true);
+    try {
+      const res = await axios.post('/api/learning/diagnostic-test/start', { domain: 'ALL' });
+      setDiagSession(res.data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const handleAnswerDiagnostic = async (pickedIdx: number) => {
+    if (!diagSession?.sessionId || !diagSession?.question) return;
+    const isCorrect = pickedIdx === diagSession.question.correctIndex;
+    setDiagLoading(true);
+    try {
+      const res = await axios.post('/api/learning/diagnostic-test/answer', {
+        sessionId: diagSession.sessionId,
+        isCorrect
+      });
+      setDiagSession(res.data);
+      if (res.data?.done) {
+        refreshRecommendations();
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const handleSubmitExplanation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!explainTarget || explainText.trim().length < 3) return;
+    setExplaining(true);
+    try {
+      const res = await axios.post(`/api/learning/concepts/${explainTarget.id}/verify-explanation`, {
+        explanation: explainText.trim()
+      });
+      setExplainResult(res.data);
+      refreshRecommendations();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setExplaining(false);
     }
   };
 
@@ -408,6 +463,12 @@ export default function LearningPage() {
                 Prerequisite Learning Path
               </h2>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleStartDiagnostic}
+                  className="text-xs px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 font-semibold transition-colors"
+                >
+                  Calibrate (Pre-Test)
+                </button>
                 <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 bg-slate-950 border border-slate-800 px-2.5 py-2 rounded-xl cursor-pointer">
                   <input
                     type="checkbox"
@@ -565,6 +626,12 @@ export default function LearningPage() {
                         </div>
                         <div className="flex gap-1.5">
                           <button
+                            onClick={() => { setExplainTarget({ id: step.id, name: step.name }); setExplainText(''); setExplainResult(null); }}
+                            className="text-[11px] px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-500/25"
+                          >
+                            Explain
+                          </button>
+                          <button
                             onClick={() => handleOpenMicroQuiz(step.id, step.name)}
                             className="text-[11px] px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/25"
                           >
@@ -684,6 +751,12 @@ export default function LearningPage() {
                     )}
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/60">
                       <div className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={() => { setExplainTarget({ id: rec.id, name: rec.name }); setExplainText(''); setExplainResult(null); }}
+                          className="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-500/25"
+                        >
+                          Explain
+                        </button>
                         <button
                           onClick={() => handleOpenMicroQuiz(rec.id, rec.name)}
                           className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/25"
@@ -897,6 +970,136 @@ export default function LearningPage() {
                     </div>
                   )}
                 </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Adaptive DAG Diagnostic Pre-Test Modal */}
+        {(diagSession || diagLoading) && (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-white">Adaptive DAG Diagnostic Pre-Test</h3>
+                <button
+                  onClick={() => setDiagSession(null)}
+                  className="text-xs px-3 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+              {diagLoading ? (
+                <div className="py-8 text-center text-sm text-slate-400">Calibrating prerequisite frontier...</div>
+              ) : diagSession?.done ? (
+                <div className="space-y-3 text-xs">
+                  <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-4 text-emerald-200">
+                    <div className="font-bold text-sm mb-1">Calibration Complete</div>
+                    <p>{diagSession.summary || diagSession.message}</p>
+                  </div>
+                  {diagSession.calibratedKnown?.length > 0 && (
+                    <div className="text-slate-300">
+                      <strong className="text-emerald-400">Verified Known:</strong> {diagSession.calibratedKnown.join(', ')}
+                    </div>
+                  )}
+                  {diagSession.calibratedWeak?.length > 0 && (
+                    <div className="text-slate-300">
+                      <strong className="text-amber-400">Needs Strengthening:</strong> {diagSession.calibratedWeak.join(', ')}
+                    </div>
+                  )}
+                </div>
+              ) : diagSession?.question ? (
+                <div className="space-y-3">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Question {diagSession.stepNumber} of {diagSession.maxSteps}</span>
+                    <span>DAG Node #{diagSession.dagIndex} / {diagSession.totalConceptsInDag} ({diagSession.conceptName})</span>
+                  </div>
+                  <div className="text-sm font-semibold text-white bg-slate-950 border border-slate-800 rounded-xl p-4">
+                    {diagSession.question.question}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {(diagSession.question.options || []).map((opt: string, idx: number) => (
+                      <button
+                        key={idx}
+                        onClick={() => handleAnswerDiagnostic(idx)}
+                        className="text-left text-xs px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 hover:border-sky-400 hover:bg-sky-500/10 transition-colors"
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        {/* Explain-It-Back NLI Verification Modal */}
+        {explainTarget && (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-white">Explain-It-Back: {explainTarget.name}</h3>
+                <button
+                  onClick={() => setExplainTarget(null)}
+                  className="text-xs px-3 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+              <p className="text-xs text-slate-400">
+                Write 1–3 sentences explaining <strong className="text-slate-200">{explainTarget.name}</strong> in your own words. DeBERTa-v3 NLI will check what you covered, missed, or contradicted.
+              </p>
+              <form onSubmit={handleSubmitExplanation} className="space-y-3">
+                <textarea
+                  rows={4}
+                  value={explainText}
+                  onChange={(e) => setExplainText(e.target.value)}
+                  placeholder={`Explain ${explainTarget.name} in your own words...`}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  type="submit"
+                  disabled={explaining || explainText.trim().length < 3}
+                  className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-sky-600/50 text-white text-sm font-semibold"
+                >
+                  {explaining ? 'Verifying with DeBERTa-v3 NLI...' : 'Verify My Understanding'}
+                </button>
+              </form>
+              {explainResult?.verification && (
+                <div className="space-y-2.5 text-xs bg-slate-950 border border-slate-800 rounded-xl p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">
+                      Verdict: <span className="text-sky-300">{explainResult.verification.verdict}</span>
+                    </span>
+                    <span className="text-emerald-400 font-semibold">
+                      Score: {Math.round((explainResult.verification.comprehensionScore || 0) * 100)}% • New Mastery: {explainResult.updatedState?.masteryPct}%
+                    </span>
+                  </div>
+                  {explainResult.verification.coveredPoints?.length > 0 && (
+                    <div>
+                      <div className="font-semibold text-emerald-400 mb-1">Covered Accurately:</div>
+                      <ul className="list-disc pl-4 space-y-0.5 text-slate-300">
+                        {explainResult.verification.coveredPoints.map((p: string, i: number) => <li key={i}>{p}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  {explainResult.verification.missingPoints?.length > 0 && (
+                    <div>
+                      <div className="font-semibold text-amber-400 mb-1">Missing Key Ideas:</div>
+                      <ul className="list-disc pl-4 space-y-0.5 text-slate-300">
+                        {explainResult.verification.missingPoints.map((p: string, i: number) => <li key={i}>{p}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  {explainResult.verification.misconceptions?.length > 0 && (
+                    <div>
+                      <div className="font-semibold text-rose-400 mb-1">Misconceptions Detected (NLI Contradiction):</div>
+                      <ul className="list-disc pl-4 space-y-0.5 text-rose-200">
+                        {explainResult.verification.misconceptions.map((p: string, i: number) => <li key={i}>{p}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>

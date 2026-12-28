@@ -1,6 +1,7 @@
 package com.project.knowledgegraph.learning.controller;
 
 import com.project.knowledgegraph.learning.dto.ConceptStateDto;
+import com.project.knowledgegraph.learning.service.DiagnosticAssessmentService;
 import com.project.knowledgegraph.learning.service.GapDiagnosisService;
 import com.project.knowledgegraph.learning.service.LearningService;
 import com.project.knowledgegraph.learning.service.WhatIfSimulatorService;
@@ -18,14 +19,17 @@ public class LearningController {
     private final LearningService learningService;
     private final GapDiagnosisService gapDiagnosisService;
     private final WhatIfSimulatorService simulatorService;
+    private final DiagnosticAssessmentService diagnosticService;
 
     public LearningController(
             LearningService learningService,
             GapDiagnosisService gapDiagnosisService,
-            WhatIfSimulatorService simulatorService) {
+            WhatIfSimulatorService simulatorService,
+            DiagnosticAssessmentService diagnosticService) {
         this.learningService = learningService;
         this.gapDiagnosisService = gapDiagnosisService;
         this.simulatorService = simulatorService;
+        this.diagnosticService = diagnosticService;
     }
 
     @GetMapping("/path/{targetConceptId}")
@@ -118,6 +122,32 @@ public class LearningController {
         String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
         double score = payload.get("score") instanceof Number n ? n.doubleValue() : 0.0;
         return ResponseEntity.ok(learningService.submitConceptQuiz(conceptId, userId, score));
+    }
+
+    @PostMapping("/concepts/{id}/verify-explanation")
+    public ResponseEntity<Map<String, Object>> verifyExplanation(
+            @PathVariable("id") String conceptId,
+            @RequestBody Map<String, Object> payload) {
+        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        String explanation = payload.get("explanation") != null ? String.valueOf(payload.get("explanation")) : "";
+        if (explanation.trim().length() < 3) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Please enter at least a short sentence."));
+        }
+        return ResponseEntity.ok(diagnosticService.verifyStudentExplanation(conceptId, userId, explanation.trim()));
+    }
+
+    @PostMapping("/diagnostic-test/start")
+    public Map<String, Object> startDiagnosticTest(@RequestBody(required = false) Map<String, Object> payload) {
+        String userId = payload != null && payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        String domain = payload != null && payload.get("domain") != null ? String.valueOf(payload.get("domain")) : "ALL";
+        return diagnosticService.startDiagnostic(userId, domain);
+    }
+
+    @PostMapping("/diagnostic-test/answer")
+    public Map<String, Object> submitDiagnosticAnswer(@RequestBody Map<String, Object> payload) {
+        String sessionId = String.valueOf(payload.get("sessionId"));
+        boolean isCorrect = Boolean.TRUE.equals(payload.get("isCorrect"));
+        return diagnosticService.submitDiagnosticAnswer(sessionId, isCorrect);
     }
 
     @GetMapping("/flashcards")
