@@ -38,6 +38,7 @@ export default function LearningPage() {
   const [simResult, setSimResult] = useState<any>(null);
   const [simulating, setSimulating] = useState(false);
   const [diagSession, setDiagSession] = useState<any>(null);
+  const [diagDomain, setDiagDomain] = useState<string>('ALL');
   const [diagLoading, setDiagLoading] = useState(false);
   const [explainTarget, setExplainTarget] = useState<{ id: string; name: string } | null>(null);
   const [explainText, setExplainText] = useState('');
@@ -139,10 +140,11 @@ export default function LearningPage() {
     }
   };
 
-  const handleStartDiagnostic = async () => {
+  const handleStartDiagnostic = async (overrideDomain?: string) => {
+    const dom = overrideDomain ?? diagDomain;
     setDiagLoading(true);
     try {
-      const res = await axios.post('/api/learning/diagnostic-test/start', { domain: 'ALL' });
+      const res = await axios.post('/api/learning/diagnostic-test/start', { domain: dom });
       setDiagSession(res.data);
     } catch (err) {
       console.error(err);
@@ -463,8 +465,18 @@ export default function LearningPage() {
                 Prerequisite Learning Path
               </h2>
               <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={diagDomain}
+                  onChange={(e) => setDiagDomain(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-slate-300 focus:outline-none focus:border-sky-500"
+                >
+                  <option value="ALL">All Domains</option>
+                  {Array.from(new Set(concepts.map((c: any) => c.domain || 'General'))).sort().map((d: string) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
                 <button
-                  onClick={handleStartDiagnostic}
+                  onClick={() => handleStartDiagnostic()}
                   className="text-xs px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 font-semibold transition-colors"
                 >
                   Calibrate (Pre-Test)
@@ -1072,7 +1084,7 @@ export default function LearningPage() {
                       Verdict: <span className="text-sky-300">{explainResult.verification.verdict}</span>
                     </span>
                     <span className="text-emerald-400 font-semibold">
-                      Score: {Math.round((explainResult.verification.comprehensionScore || 0) * 100)}% • New Mastery: {explainResult.updatedState?.masteryPct}%
+                      Score: {Math.round((explainResult.verification.comprehensionScore || 0) * 100)}% • Coverage: {explainResult.verification.semanticCoveragePct ?? 0}% • NLI: {explainResult.verification.nliAccuracyPct ?? 0}% • Mastery: {explainResult.updatedState?.masteryPct}%
                     </span>
                   </div>
                   {explainResult.verification.coveredPoints?.length > 0 && (

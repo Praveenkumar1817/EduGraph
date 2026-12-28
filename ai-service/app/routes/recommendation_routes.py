@@ -85,6 +85,8 @@ class VerifyExplanationResponse(BaseModel):
     conceptId: str
     conceptName: str
     comprehensionScore: float
+    semanticCoveragePct: int = 0
+    nliAccuracyPct: int = 0
     verdict: str
     coveredPoints: List[str]
     missingPoints: List[str]
@@ -275,6 +277,22 @@ def verify_explanation(request: VerifyExplanationRequest):
     if not request.chunks:
         raise HTTPException(status_code=400, detail="No source chunks linked to this concept.")
 
+    # Anti-tautology / trivial-input guard (e.g., "Deadlock is deadlock")
+    concept_words = set(re.findall(r"[a-z0-9]+", request.conceptName.lower()))
+    exp_words = [w for w in re.findall(r"[a-z0-9]+", request.explanation.lower()) if w not in concept_words and len(w) > 2]
+    if len(exp_words) < 4:
+        return VerifyExplanationResponse(
+            conceptId=request.conceptId,
+            conceptName=request.conceptName,
+            comprehensionScore=0.10,
+            semanticCoveragePct=0,
+            nliAccuracyPct=0,
+            verdict="INSUFFICIENT_DETAIL",
+            coveredPoints=[],
+            missingPoints=[f"Explain {request.conceptName} using specific mechanisms, properties, or examples—avoid repeating just the concept name."],
+            misconceptions=[]
+        )
+
     # Extract up to 6 key ground-truth sentences from linked chunks
     key_facts = []
     for ch in request.chunks[:4]:
@@ -304,6 +322,7 @@ def verify_explanation(request: VerifyExplanationRequest):
     except Exception as exc:
         logger.warning("NLI unavailable in verify_explanation, using semantic fallback: %s", exc)
 
+    entail_sum = 0.0
     for idx, (f_text, ch) in enumerate(key_facts):
         sim = _cosine(exp_emb, fact_embs[idx])
         cite = f"({ch.resourceTitle}, p.{ch.pageNumber})"
@@ -311,6 +330,7 @@ def verify_explanation(request: VerifyExplanationRequest):
             scores = nli_results[idx]["scores"]
             contra = scores.get("CONTRADICTION", 0.0)
             entail = scores.get("ENTAILMENT", 0.0)
+            entail_sum += entail
             if contra >= 0.45:
                 misconceptions.append(f"Contradicts {cite}: \"{f_text[:140]}\"")
             elif entail >= 0.35 or sim >= 0.58:
@@ -324,9 +344,11 @@ def verify_explanation(request: VerifyExplanationRequest):
                 missing.append(f"{f_text[:140]} {cite}")
 
     total = max(1, len(key_facts))
-    raw_score = (len(covered) / total) - (0.35 * len(misconceptions) / total)
-    # Also credit semantic alignment if student paraphrased concisely
     max_sim = max((_cosine(exp_emb, fe) for fe in fact_embs), default=0.0)
+    semantic_cov_pct = int(round(max(len(covered) / total, max_sim * 0.85) * 100))
+    nli_acc_pct = int(round((entail_sum / total) * 100)) if nli_results else semantic_cov_pct
+
+    raw_score = (len(covered) / total) - (0.35 * len(misconceptions) / total)
     if max_sim >= 0.62 and not misconceptions:
         raw_score = max(raw_score, 0.70)
 
@@ -341,6 +363,8 @@ def verify_explanation(request: VerifyExplanationRequest):
         conceptId=request.conceptId,
         conceptName=request.conceptName,
         comprehensionScore=comp_score,
+        semanticCoveragePct=min(100, max(0, semantic_cov_pct)),
+        nliAccuracyPct=min(100, max(0, nli_acc_pct)),
         verdict=verdict,
         coveredPoints=covered[:4],
         missingPoints=missing[:4],

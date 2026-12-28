@@ -50,17 +50,20 @@ export default function StudentHub() {
   const [askTopic, setAskTopic] = useState('ALL');
   const [searching, setSearching] = useState(false);
   const [searchResult, setSearchResult] = useState<any>(null);
+  const [topGaps, setTopGaps] = useState<any[]>([]);
 
   const loadBase = async () => {
     try {
-      const [resList, recData] = await Promise.all([
+      const [resList, recData, diagData] = await Promise.all([
         axios.get('/api/resources'),
-        axios.get('/api/learning/behavior-recommendations')
+        axios.get('/api/learning/behavior-recommendations'),
+        axios.get('/api/learning/diagnose')
       ]);
       const list = resList.data || [];
       setResources(list);
       setReadiness(recData.data?.topicReadiness || []);
       setRecommendations(recData.data?.recommendations || []);
+      setTopGaps(diagData.data || []);
       if (list.length >= 2 && !refId && !notesId) {
         setRefId(list[0].id);
         setNotesId(list[1].id);
@@ -718,6 +721,19 @@ export default function StudentHub() {
                   </div>
                 </div>
               ))}
+
+              {topGaps.length > 0 && (
+                <div className="pt-3 border-t border-slate-800 space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                    Root-Cause Gap Diagnosis
+                  </div>
+                  {topGaps.slice(0, 2).map((g: any) => (
+                    <div key={g.conceptId} className="bg-amber-950/20 border border-amber-500/25 rounded-xl p-3 text-xs text-slate-200">
+                      {g.diagnosis}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

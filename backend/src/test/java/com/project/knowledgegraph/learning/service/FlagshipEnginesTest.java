@@ -60,4 +60,21 @@ class FlagshipEnginesTest {
         assertTrue(rootMastery >= cramMastery, "Root-cause strategy should match or outperform cramming");
         assertFalse(((List<?>) rootFirst.get("revisionSchedule")).isEmpty());
     }
+
+    @Test
+    void diagnosticSessionInitializesBinarySearchAtMedian() {
+        List<Map<String, Object>> ordered = List.of(
+                Map.of("id", "c1", "name", "Basics"),
+                Map.of("id", "c2", "name", "Recursion"),
+                Map.of("id", "c3", "name", "Trees"),
+                Map.of("id", "c4", "name", "DP"),
+                Map.of("id", "c5", "name", "Graphs")
+        );
+        DiagnosticAssessmentService.DiagnosticSession session =
+                new DiagnosticAssessmentService.DiagnosticSession("s1", "u1", ordered);
+        assertEquals(0, session.low);
+        assertEquals(4, session.high);
+        assertEquals(2, session.currentMid);
+        assertEquals(5, session.maxQuestions);
+    }
 }
