@@ -8,7 +8,8 @@ import InsightsPage from './pages/InsightsPage';
 import LearningPage from './pages/LearningPage';
 import GovernanceStudio from './pages/GovernanceStudio';
 import CurriculumPage from './pages/CurriculumPage';
-import { Network, FileText, Sparkles, ShieldCheck, Compass, GraduationCap, BookOpen, Layers } from 'lucide-react';
+import IntelligencePage from './pages/IntelligencePage';
+import { Network, FileText, Sparkles, ShieldCheck, Compass, GraduationCap, BookOpen, Layers, Brain } from 'lucide-react';
 
 function AppShell() {
   const location = useLocation();
@@ -49,6 +50,9 @@ function AppShell() {
             <NavLink to="/curriculum" className={navClass}>
               <Layers className="h-4 w-4" /> Curriculum
             </NavLink>
+            <NavLink to="/intelligence" className={navClass}>
+              <Brain className="h-4 w-4" /> Intelligence
+            </NavLink>
             <NavLink to="/graph" className={navClass}>
               <Network className="h-4 w-4" /> Graph
             </NavLink>
@@ -88,6 +92,7 @@ function AppShell() {
           <Route path="/resources/:id" element={<ResourceDetails />} />
           <Route path="/learn" element={<LearningPage />} />
           <Route path="/curriculum" element={<CurriculumPage />} />
+          <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/graph" element={<GraphPage />} />
           <Route path="/insights" element={<InsightsPage />} />
           <Route path="/governance" element={<GovernanceStudio />} />
