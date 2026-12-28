@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.controller;
 
+import com.project.knowledgegraph.learning.dto.ConceptStateDto;
 import com.project.knowledgegraph.learning.service.LearningService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -79,7 +80,7 @@ public class LearningController {
     }
 
     @PostMapping("/concepts/{id}/quiz-submit")
-    public ResponseEntity<Map<String, Object>> submitMicroQuiz(
+    public ResponseEntity<ConceptStateDto> submitMicroQuiz(
             @PathVariable("id") String conceptId,
             @RequestBody Map<String, Object> payload) {
         String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;

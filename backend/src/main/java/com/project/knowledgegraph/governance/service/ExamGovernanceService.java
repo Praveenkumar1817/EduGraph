@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.governance.service;
 
+import com.project.knowledgegraph.governance.dto.ExamAuditReportDto;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -284,7 +285,7 @@ public class ExamGovernanceService {
         return result;
     }
 
-    public Map<String, Object> auditQuestionPaper(String courseId, String examText, MultipartFile examFile, Integer minHotPct) throws IOException {
+    public ExamAuditReportDto auditQuestionPaper(String courseId, String examText, MultipartFile examFile, Integer minHotPct) throws IOException {
         int targetHotPct = (minHotPct != null && minHotPct >= 0 && minHotPct <= 100) ? minHotPct : 40;
         String rawExam = examText != null ? examText.trim() : "";
         String fileName = "Draft_Exam";
@@ -314,7 +315,7 @@ public class ExamGovernanceService {
         int inSyllabusCount = 0;
         int outOfSyllabusCount = 0;
 
-        List<Map<String, Object>> auditedQuestions = new ArrayList<>();
+        List<ExamAuditReportDto.QuestionAuditItem> auditedQuestions = new ArrayList<>();
 
         for (int i = 0; i < questions.size(); i++) {
             String qText = questions.get(i);
@@ -323,7 +324,7 @@ public class ExamGovernanceService {
             String bloom = classifyBloomsLevel(qText);
             bloomDistribution.merge(bloom, 1, Integer::sum);
             totalMarks += marks;
-            if (List.of("Apply", "Analyze", "Evaluate", "Create").contains(bloom)) {
+            if (isHigherOrderBloom(bloom)) {
                 hotMarks += marks;
             }
 
@@ -348,7 +349,7 @@ public class ExamGovernanceService {
             }
 
             double unitSim = bestUnit != null && bestUnit.get("similarity") instanceof Number n ? n.doubleValue() : 0.0;
-            boolean inSyllabus = unitSim >= 0.86;
+            boolean inSyllabus = isInSyllabus(unitSim);
             if (inSyllabus) {
                 inSyllabusCount++;
                 String uKey = "Unit " + bestUnit.get("unitNumber") + ": " + bestUnit.get("unitTitle");
@@ -384,18 +385,19 @@ public class ExamGovernanceService {
                 );
             }
 
-            Map<String, Object> qItem = new LinkedHashMap<>();
-            qItem.put("questionNumber", i + 1);
-            qItem.put("question", qText);
-            qItem.put("marks", marks);
-            qItem.put("bloomLevel", bloom);
-            qItem.put("status", inSyllabus ? "IN_SYLLABUS" : "OUT_OF_SYLLABUS");
-            qItem.put("matchedUnit", inSyllabus ? bestUnit.get("unitTitle") : null);
-            qItem.put("unitNumber", inSyllabus ? bestUnit.get("unitNumber") : null);
-            qItem.put("coCode", inSyllabus ? bestUnit.get("coCode") : null);
-            qItem.put("unitSimilarity", unitSim);
-            qItem.put("citations", citations);
-            auditedQuestions.add(qItem);
+            Integer matchedUnitNum = inSyllabus && bestUnit.get("unitNumber") instanceof Number n ? n.intValue() : null;
+            auditedQuestions.add(new ExamAuditReportDto.QuestionAuditItem(
+                    i + 1,
+                    qText,
+                    marks,
+                    bloom,
+                    inSyllabus ? "IN_SYLLABUS" : "OUT_OF_SYLLABUS",
+                    inSyllabus ? String.valueOf(bestUnit.get("unitTitle")) : null,
+                    matchedUnitNum,
+                    inSyllabus ? String.valueOf(bestUnit.get("coCode")) : null,
+                    unitSim,
+                    citations
+            ));
         }
 
         int hotPct = totalMarks > 0 ? (int) Math.round((hotMarks * 100.0) / totalMarks) : 0;
@@ -414,37 +416,26 @@ public class ExamGovernanceService {
             }
         }
 
-        List<String> blueprintWarnings = new ArrayList<>();
-        if (hotPct < targetHotPct) {
-            blueprintWarnings.add("Higher-Order Thinking (Apply/Analyze/Evaluate/Create) is " + hotPct + "%, below the target " + targetHotPct + "%.");
-        }
-        if (!missingCos.isEmpty()) {
-            blueprintWarnings.add("Missing Course Outcomes with 0 marks: " + String.join(", ", missingCos) + ".");
-        }
-        if (outOfSyllabusCount > 0) {
-            blueprintWarnings.add(outOfSyllabusCount + " Out-of-Syllabus question(s) detected.");
-        }
+        List<String> blueprintWarnings = buildBlueprintWarnings(hotPct, targetHotPct, missingCos, outOfSyllabusCount);
 
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("examFileName", fileName);
-        summary.put("totalQuestions", auditedQuestions.size());
-        summary.put("totalMarks", totalMarks);
-        summary.put("inSyllabusCount", inSyllabusCount);
-        summary.put("outOfSyllabusCount", outOfSyllabusCount);
-        summary.put("syllabusAlignmentPct", Math.round((inSyllabusCount * 100.0) / auditedQuestions.size()));
-        summary.put("hotPct", hotPct);
-        summary.put("targetHotPct", targetHotPct);
-        summary.put("missingCos", missingCos);
-        summary.put("blueprintStatus", blueprintWarnings.isEmpty() ? "PASS" : "NEEDS_REVISION");
-        summary.put("blueprintWarnings", blueprintWarnings);
-        summary.put("bloomDistribution", bloomDistribution);
-        summary.put("unitMarks", unitMarks);
-        summary.put("coMarks", coMarks);
+        ExamAuditReportDto.AuditSummary summary = new ExamAuditReportDto.AuditSummary(
+                fileName,
+                auditedQuestions.size(),
+                totalMarks,
+                inSyllabusCount,
+                outOfSyllabusCount,
+                Math.round((inSyllabusCount * 100.0) / auditedQuestions.size()),
+                hotPct,
+                targetHotPct,
+                missingCos,
+                blueprintWarnings.isEmpty() ? "PASS" : "NEEDS_REVISION",
+                blueprintWarnings,
+                bloomDistribution,
+                unitMarks,
+                coMarks
+        );
 
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("summary", summary);
-        result.put("questions", auditedQuestions);
-        return result;
+        return new ExamAuditReportDto(summary, auditedQuestions);
     }
 
     public void deleteCourse(String courseId) {
@@ -507,7 +498,34 @@ public class ExamGovernanceService {
         return pages;
     }
 
-    private List<String> parseSyllabusUnits(String text) {
+    public static boolean isInSyllabus(double unitSimilarity) {
+        return unitSimilarity >= 0.86;
+    }
+
+    public static boolean isHigherOrderBloom(String bloomLevel) {
+        return List.of("Apply", "Analyze", "Evaluate", "Create").contains(bloomLevel);
+    }
+
+    public static List<String> buildBlueprintWarnings(
+            int hotPct,
+            int targetHotPct,
+            List<String> missingCos,
+            int outOfSyllabusCount) {
+        List<String> warnings = new ArrayList<>();
+        if (hotPct < targetHotPct) {
+            warnings.add("Higher-Order Thinking (Apply/Analyze/Evaluate/Create) is " + hotPct + "%, below the target " + targetHotPct + "%.");
+        }
+        if (missingCos != null && !missingCos.isEmpty()) {
+            warnings.add("Missing Course Outcomes with 0 marks: " + String.join(", ", missingCos) + ".");
+        }
+        if (outOfSyllabusCount > 0) {
+            warnings.add(outOfSyllabusCount + " Out-of-Syllabus question(s) detected.");
+        }
+        return warnings;
+    }
+
+    public static List<String> parseSyllabusUnits(String text) {
+        if (text == null || text.isBlank()) return List.of();
         String[] lines = text.split("\\r?\\n");
         List<String> units = new ArrayList<>();
         StringBuilder current = new StringBuilder();
@@ -535,7 +553,8 @@ public class ExamGovernanceService {
         return units;
     }
 
-    private List<String> parseQuestions(String text) {
+    public static List<String> parseQuestions(String text) {
+        if (text == null || text.isBlank()) return List.of();
         String[] lines = text.split("\\r?\\n");
         List<String> questions = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
@@ -554,7 +573,8 @@ public class ExamGovernanceService {
         return questions;
     }
 
-    private int extractMarks(String q) {
+    public static int extractMarks(String q) {
+        if (q == null || q.isBlank()) return 5;
         Matcher m = Pattern.compile("(?i)(?:\\[|\\(|\\b)(\\d{1,2})\\s*(?:marks?|m)(?:\\]|\\)|\\b)").matcher(q);
         if (m.find()) {
             try {
@@ -573,7 +593,8 @@ public class ExamGovernanceService {
         return "CO" + fallbackNum;
     }
 
-    private String classifyBloomsLevel(String q) {
+    public static String classifyBloomsLevel(String q) {
+        if (q == null || q.isBlank()) return "Remember";
         String lower = q.toLowerCase(Locale.ROOT);
         if (lower.matches(".*\\b(design|construct|formulate|develop|propose|create|invent)\\b.*")) return "Create";
         if (lower.matches(".*\\b(evaluate|justify|critique|assess|argue|defend|judge)\\b.*")) return "Evaluate";

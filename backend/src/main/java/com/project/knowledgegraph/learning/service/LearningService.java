@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.learning.dto.ConceptStateDto;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
@@ -658,7 +659,7 @@ public class LearningService {
         return quiz != null ? quiz : Map.of("conceptId", conceptId, "conceptName", name, "questions", List.of());
     }
 
-    public Map<String, Object> submitConceptQuiz(String conceptId, String userId, double score) {
+    public ConceptStateDto submitConceptQuiz(String conceptId, String userId, double score) {
         recordBehavior(score >= 0.6 ? "QUIZ_PASS" : "QUIZ_FAIL", conceptId, null, String.valueOf(score));
         return cognitiveStateService.updateFromObservation(userId, conceptId, "QUIZ_ANSWER", score);
     }

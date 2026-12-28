@@ -9,6 +9,8 @@ target/
 *.war
 *.ear
 *.log
+apache-maven-3.9.6/
+maven.zip
 
 # IDEs
 .idea/

@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.learning.dto.ConceptStateDto;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
 
@@ -37,7 +38,50 @@ public class CognitiveStateService {
         return Math.pow(1.0 + days / (9.0 * safeS), -1.0);
     }
 
-    public Map<String, Object> updateFromObservation(
+    public record FsrsUpdate(double stability, double difficulty, int lapses) {}
+
+    public static double applyBktUpdate(double pMastery, boolean isCorrect) {
+        double clamped = Math.max(0.02, Math.min(0.99, pMastery));
+        double pPost;
+        if (isCorrect) {
+            double num = clamped * (1.0 - P_SLIP);
+            double den = num + (1.0 - clamped) * P_GUESS;
+            pPost = den > 0 ? num / den : clamped;
+        } else {
+            double num = clamped * P_SLIP;
+            double den = num + (1.0 - clamped) * (1.0 - P_GUESS);
+            pPost = den > 0 ? num / den : clamped;
+        }
+        double next = pPost + (1.0 - pPost) * P_TRANSIT;
+        return Math.max(0.02, Math.min(0.99, next));
+    }
+
+    public static FsrsUpdate applyFsrsUpdate(
+            double stability,
+            double difficulty,
+            int lapses,
+            double retrievability,
+            int grade) {
+        if (grade <= 1) {
+            return new FsrsUpdate(
+                    Math.max(0.4, stability * 0.45),
+                    Math.min(10.0, difficulty + 0.8),
+                    lapses + 1
+            );
+        }
+        double newDifficulty = Math.max(1.0, Math.min(10.0, difficulty - 0.15 * (grade - 3)));
+        double gradeFactor = switch (grade) {
+            case 2 -> 0.35;
+            case 3 -> 0.85;
+            case 4 -> 1.45;
+            default -> 0.6;
+        };
+        double difficultyFactor = Math.max(0.25, (11.0 - newDifficulty) / 10.0);
+        double newStability = Math.min(180.0, stability * (1.0 + gradeFactor * difficultyFactor * (1.0 + (1.0 - retrievability))));
+        return new FsrsUpdate(newStability, newDifficulty, lapses);
+    }
+
+    public ConceptStateDto updateFromObservation(
             String userId,
             String conceptId,
             String observationType,
@@ -92,7 +136,7 @@ public class CognitiveStateService {
                 .one();
 
         if (stateOpt.isEmpty()) {
-            return Map.of("conceptId", conceptId, "updated", false);
+            return new ConceptStateDto(false, uid, conceptId, conceptId, P_INIT, 20, 1.0, 5.0, 0, 100, 3, null, List.of());
         }
 
         Map<String, Object> cur = stateOpt.get();
@@ -138,17 +182,7 @@ public class CognitiveStateService {
         }
 
         // 1. Bayesian Knowledge Tracing (BKT) posterior + transition update
-        double pPost;
-        if (isCorrect) {
-            double num = pMastery * (1.0 - P_SLIP);
-            double den = num + (1.0 - pMastery) * P_GUESS;
-            pPost = den > 0 ? num / den : pMastery;
-        } else {
-            double num = pMastery * P_SLIP;
-            double den = num + (1.0 - pMastery) * (1.0 - P_GUESS);
-            pPost = den > 0 ? num / den : pMastery;
-        }
-        double newMastery = pPost + (1.0 - pPost) * P_TRANSIT;
+        double newMastery = applyBktUpdate(pMastery, isCorrect);
         if ("MARK_MASTERED".equals(obs)) {
             newMastery = Math.max(newMastery, 0.88);
         } else if ("MARK_NEEDS_REVIEW".equals(obs)) {
@@ -158,25 +192,10 @@ public class CognitiveStateService {
 
         // 2. FSRS power-law retrievability & stability/difficulty update
         double retrievability = computeRetrievability(stability, lastReviewedAt);
-        double newDifficulty = difficulty;
-        double newStability = stability;
-        int newLapses = lapses;
-
-        if (grade == 1) {
-            newLapses += 1;
-            newDifficulty = Math.min(10.0, difficulty + 0.8);
-            newStability = Math.max(0.4, stability * 0.45);
-        } else {
-            newDifficulty = Math.max(1.0, Math.min(10.0, difficulty - 0.15 * (grade - 3)));
-            double gradeFactor = switch (grade) {
-                case 2 -> 0.35;
-                case 3 -> 0.85;
-                case 4 -> 1.45;
-                default -> 0.6;
-            };
-            double difficultyFactor = Math.max(0.25, (11.0 - newDifficulty) / 10.0);
-            newStability = Math.min(180.0, stability * (1.0 + gradeFactor * difficultyFactor * (1.0 + (1.0 - retrievability))));
-        }
+        FsrsUpdate fsrs = applyFsrsUpdate(stability, difficulty, lapses, retrievability, grade);
+        double newDifficulty = fsrs.difficulty();
+        double newStability = fsrs.stability();
+        int newLapses = fsrs.lapses();
 
         boolean isFailure = grade == 1 || "MARK_NEEDS_REVIEW".equals(obs);
         String legacyStatus = newMastery >= 0.85 ? "MASTERED" : (isFailure ? "NEEDS_REVIEW" : null);
@@ -253,20 +272,20 @@ public class CognitiveStateService {
         }
 
         double newR = computeRetrievability(newStability, now);
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("updated", true);
-        out.put("userId", uid);
-        out.put("conceptId", conceptId);
-        out.put("conceptName", conceptName);
-        out.put("pMastery", Math.round(newMastery * 1000.0) / 1000.0);
-        out.put("masteryPct", (int) Math.round(newMastery * 100.0));
-        out.put("stability", Math.round(newStability * 100.0) / 100.0);
-        out.put("difficulty", Math.round(newDifficulty * 100.0) / 100.0);
-        out.put("lapses", newLapses);
-        out.put("retrievabilityPct", (int) Math.round(newR * 100.0));
-        out.put("grade", grade);
-        out.put("legacyStatus", legacyStatus);
-        out.put("flaggedUpstreamPrerequisites", flaggedAncestors);
-        return out;
+        return new ConceptStateDto(
+                true,
+                uid,
+                conceptId,
+                conceptName,
+                Math.round(newMastery * 1000.0) / 1000.0,
+                (int) Math.round(newMastery * 100.0),
+                Math.round(newStability * 100.0) / 100.0,
+                Math.round(newDifficulty * 100.0) / 100.0,
+                newLapses,
+                (int) Math.round(newR * 100.0),
+                grade,
+                legacyStatus,
+                flaggedAncestors
+        );
     }
 }
