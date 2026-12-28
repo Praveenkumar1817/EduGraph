@@ -1,7 +1,9 @@
 package com.project.knowledgegraph.learning.controller;
 
 import com.project.knowledgegraph.learning.dto.ConceptStateDto;
+import com.project.knowledgegraph.learning.service.GapDiagnosisService;
 import com.project.knowledgegraph.learning.service.LearningService;
+import com.project.knowledgegraph.learning.service.WhatIfSimulatorService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,9 +16,16 @@ import java.util.Map;
 public class LearningController {
 
     private final LearningService learningService;
+    private final GapDiagnosisService gapDiagnosisService;
+    private final WhatIfSimulatorService simulatorService;
 
-    public LearningController(LearningService learningService) {
+    public LearningController(
+            LearningService learningService,
+            GapDiagnosisService gapDiagnosisService,
+            WhatIfSimulatorService simulatorService) {
         this.learningService = learningService;
+        this.gapDiagnosisService = gapDiagnosisService;
+        this.simulatorService = simulatorService;
     }
 
     @GetMapping("/path/{targetConceptId}")
@@ -72,6 +81,29 @@ public class LearningController {
     public Map<String, Object> getRecommenderMetrics(
             @RequestParam(value = "userId", required = false) String userId) {
         return learningService.getRecommenderMetrics(userId);
+    }
+
+    @GetMapping("/diagnose/{conceptId}")
+    public Map<String, Object> diagnoseConcept(
+            @PathVariable String conceptId,
+            @RequestParam(value = "userId", required = false) String userId) {
+        return gapDiagnosisService.diagnoseConcept(conceptId, userId);
+    }
+
+    @GetMapping("/diagnose")
+    public List<Map<String, Object>> diagnoseTopGaps(
+            @RequestParam(value = "userId", required = false) String userId) {
+        return gapDiagnosisService.diagnoseTopGaps(userId);
+    }
+
+    @PostMapping("/simulate")
+    public Map<String, Object> simulateLearning(@RequestBody Map<String, Object> payload) {
+        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        String strategy = payload.get("strategy") != null ? String.valueOf(payload.get("strategy")) : "ROOT_CAUSE_FIRST";
+        int dailyMinutes = payload.get("dailyMinutes") instanceof Number n ? n.intValue() : 45;
+        int horizonDays = payload.get("horizonDays") instanceof Number n ? n.intValue() : 14;
+        String targetConceptId = payload.get("targetConceptId") != null ? String.valueOf(payload.get("targetConceptId")) : null;
+        return simulatorService.simulate(userId, strategy, dailyMinutes, horizonDays, targetConceptId);
     }
 
     @PostMapping("/concepts/{id}/micro-quiz")

@@ -31,6 +31,12 @@ export default function LearningPage() {
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizResult, setQuizResult] = useState<any>(null);
   const [loadingQuiz, setLoadingQuiz] = useState(false);
+  const [diagnosis, setDiagnosis] = useState<any>(null);
+  const [simStrategy, setSimStrategy] = useState<string>('ROOT_CAUSE_FIRST');
+  const [simMinutes, setSimMinutes] = useState<number>(45);
+  const [simDays, setSimDays] = useState<number>(14);
+  const [simResult, setSimResult] = useState<any>(null);
+  const [simulating, setSimulating] = useState(false);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any>(null);
   const [searching, setSearching] = useState(false);
@@ -90,13 +96,17 @@ export default function LearningPage() {
     const fetchPath = async () => {
       setLoadingPath(true);
       try {
-        const res = await axios.get(`/api/learning/path/${selectedConceptId}`, {
-          params: {
-            pruneMastered,
-            maxMinutes: maxMinutes ? Number(maxMinutes) : undefined
-          }
-        });
-        setPathData(res.data);
+        const [pathRes, diagRes] = await Promise.all([
+          axios.get(`/api/learning/path/${selectedConceptId}`, {
+            params: {
+              pruneMastered,
+              maxMinutes: maxMinutes ? Number(maxMinutes) : undefined
+            }
+          }),
+          axios.get(`/api/learning/diagnose/${selectedConceptId}`)
+        ]);
+        setPathData(pathRes.data);
+        setDiagnosis(diagRes.data);
       } catch (err) {
         console.error(err);
       } finally {
@@ -105,6 +115,23 @@ export default function LearningPage() {
     };
     fetchPath();
   }, [selectedConceptId, pruneMastered, maxMinutes]);
+
+  const handleRunSimulation = async (overrideStrategy?: string) => {
+    setSimulating(true);
+    try {
+      const res = await axios.post('/api/learning/simulate', {
+        strategy: overrideStrategy || simStrategy,
+        dailyMinutes: simMinutes,
+        horizonDays: simDays,
+        targetConceptId: selectedConceptId || undefined
+      });
+      setSimResult(res.data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSimulating(false);
+    }
+  };
 
   const handleAcceptRecommendation = async (rec: any, rankIdx: number) => {
     setSelectedConceptId(rec.id);
@@ -455,6 +482,33 @@ export default function LearningPage() {
               </div>
             )}
 
+            {diagnosis && (
+              <div className={`mb-5 rounded-xl p-4 border ${diagnosis.severity === 'CRITICAL' ? 'bg-rose-950/30 border-rose-500/35' : diagnosis.severity === 'MODERATE' ? 'bg-amber-950/25 border-amber-500/30' : 'bg-emerald-950/20 border-emerald-500/25'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">
+                    Knowledge Gap Diagnosis • {diagnosis.conceptName}
+                  </span>
+                  <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${diagnosis.severity === 'CRITICAL' ? 'bg-rose-500/20 text-rose-300' : diagnosis.severity === 'MODERATE' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                    {diagnosis.severity} • Mastery {diagnosis.masteryPct}%
+                  </span>
+                </div>
+                <p className="text-xs text-slate-200 leading-relaxed">{diagnosis.diagnosis}</p>
+                {diagnosis.rootCauses?.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2.5">
+                    {diagnosis.rootCauses.slice(0, 4).map((rc: any) => (
+                      <button
+                        key={rc.id}
+                        onClick={() => setSelectedConceptId(rc.id)}
+                        className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-950/90 border border-slate-700 text-amber-200 hover:border-indigo-400"
+                      >
+                        Fix {rc.name} ({rc.masteryPct}%)
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {loadingPath ? (
               <div className="py-12 flex justify-center">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500"></div>
@@ -658,6 +712,113 @@ export default function LearningPage() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Flagship Feature 3: What-If Learning Simulator */}
+        <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-indigo-400" />
+                What-If Learning Simulator
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Experiment with study strategies and daily time budgets to project BKT mastery, prerequisite readiness, and FSRS revision schedules.
+              </p>
+            </div>
+            <button
+              onClick={() => handleRunSimulation()}
+              disabled={simulating}
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/50 text-white text-sm font-semibold shrink-0"
+            >
+              {simulating ? 'Simulating...' : 'Run Simulation'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-950 border border-slate-800 rounded-xl p-4">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Study Strategy</label>
+              <select
+                value={simStrategy}
+                onChange={(e) => setSimStrategy(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+              >
+                <option value="ROOT_CAUSE_FIRST">Root-Cause Remediation First</option>
+                <option value="ZPD_FRONTIER">ZPD Frontier Progression</option>
+                <option value="FSRS_RETENTION_FOCUS">FSRS Memory Retention Focus</option>
+                <option value="EXAM_CRAM">Exam Cram (Skip Prerequisites)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Daily Study Budget: <strong className="text-white">{simMinutes} min/day</strong></label>
+              <input
+                type="range"
+                min={15}
+                max={180}
+                step={15}
+                value={simMinutes}
+                onChange={(e) => setSimMinutes(Number(e.target.value))}
+                className="w-full accent-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Horizon: <strong className="text-white">{simDays} days</strong></label>
+              <input
+                type="range"
+                min={7}
+                max={30}
+                step={1}
+                value={simDays}
+                onChange={(e) => setSimDays(Number(e.target.value))}
+                className="w-full accent-indigo-500"
+              />
+            </div>
+          </div>
+
+          {simResult && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                  <div className="text-[11px] text-slate-400">Projected Mastery</div>
+                  <div className="text-xl font-bold text-indigo-300">
+                    {simResult.projectedMasteryPct}%{' '}
+                    <span className="text-xs text-emerald-400">(+{simResult.masteryGainPct}%)</span>
+                  </div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                  <div className="text-[11px] text-slate-400">Projected Retention</div>
+                  <div className="text-xl font-bold text-emerald-400">{simResult.projectedRetrievabilityPct}%</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                  <div className="text-[11px] text-slate-400">Prereq Readiness</div>
+                  <div className="text-xl font-bold text-sky-400">{simResult.projectedPrereqReadinessPct}%</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                  <div className="text-[11px] text-slate-400">Mastered Concepts</div>
+                  <div className="text-xl font-bold text-amber-300">
+                    {simResult.conceptsMasteredCount} / {simResult.totalConcepts}
+                  </div>
+                </div>
+              </div>
+
+              {simResult.revisionSchedule?.length > 0 && (
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
+                  <div className="text-xs font-semibold uppercase text-slate-400 mb-2.5">Projected FSRS Revision Schedule</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {simResult.revisionSchedule.map((item: any) => (
+                      <div key={item.id} className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs">
+                        <div className="font-semibold text-white truncate">{item.name}</div>
+                        <div className="text-slate-400 mt-0.5">
+                          M: {item.projectedMasteryPct}% • R: {item.projectedRetrievabilityPct}%
+                        </div>
+                        <div className="text-[11px] text-indigo-300 mt-1">{item.action}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Grounded Micro-Quiz Modal */}
