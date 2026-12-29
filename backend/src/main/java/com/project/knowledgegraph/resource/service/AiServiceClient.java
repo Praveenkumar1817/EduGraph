@@ -1,16 +1,32 @@
 package com.project.knowledgegraph.resource.service;
 
+import com.project.knowledgegraph.common.DependencyException;
+import com.project.knowledgegraph.intelligence.dto.FeynmanEvaluation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 @Service
 public class AiServiceClient {
+
+    private static final Logger log = LoggerFactory.getLogger(AiServiceClient.class);
 
     private final String AI_SERVICE_URL = "http://localhost:8000/api/embeddings/analyze";
     private final String AI_EMBED_URL = "http://localhost:8000/api/embeddings/generate";
@@ -22,9 +38,72 @@ public class AiServiceClient {
     private final String AI_MICRO_QUIZ_URL = "http://localhost:8000/api/recommendations/micro-quiz";
     private final String AI_VERIFY_EXPLANATION_URL = "http://localhost:8000/api/recommendations/verify-explanation";
     private final RestTemplate restTemplate;
+    private final String feynmanUrl;
+    private final RestTemplate feynmanTemplate;
 
     public AiServiceClient() {
+        this("http://localhost:8000/api/nlp/feynman-evaluate", Duration.ofSeconds(30));
+    }
+
+    @Autowired
+    public AiServiceClient(
+            @Value("${edugraph.feynman.ai-url:http://localhost:8000/api/nlp/feynman-evaluate}") String feynmanUrl,
+            @Value("${edugraph.feynman.ai-timeout:30s}") Duration feynmanTimeout) {
         this.restTemplate = new RestTemplate();
+        this.feynmanUrl = feynmanUrl;
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3_000);
+        factory.setReadTimeout((int) feynmanTimeout.toMillis());
+        this.feynmanTemplate = new RestTemplate(factory);
+    }
+
+    /**
+     * Compares an explanation with passages of the material. In contrast to the other calls this one reports why it
+     * failed, and never logs a message or response body, since those can quote the student.
+     *
+     * @throws IllegalArgumentException if the explanation cannot be evaluated, with a message for the student
+     * @throws DependencyException      if the AI service is unavailable, too slow, or answers with something else
+     */
+    public FeynmanEvaluation evaluateFeynman(
+            String conceptName,
+            String explanation,
+            List<Map<String, Object>> chunks,
+            List<Map<String, Object>> openMisconceptions) {
+        Map<String, Object> requestBody = Map.of(
+                "concept_name", conceptName,
+                "student_explanation", explanation,
+                "grounded_chunks", chunks,
+                "open_misconceptions", openMisconceptions
+        );
+        try {
+            return feynmanTemplate.postForObject(feynmanUrl, requestBody, FeynmanEvaluation.class);
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw new IllegalArgumentException(detailOf(e));
+        } catch (HttpServerErrorException e) {
+            throw feynmanFailure(HttpStatus.SERVICE_UNAVAILABLE, "is not available right now", e);
+        } catch (ResourceAccessException e) {
+            throw e.getCause() instanceof SocketTimeoutException
+                    ? feynmanFailure(HttpStatus.GATEWAY_TIMEOUT, "took too long", e)
+                    : feynmanFailure(HttpStatus.SERVICE_UNAVAILABLE, "is not available right now", e);
+        } catch (RestClientException e) {
+            throw feynmanFailure(HttpStatus.BAD_GATEWAY, "gave an unusable answer", e);
+        }
+    }
+
+    private static String detailOf(HttpClientErrorException e) {
+        try {
+            Map<?, ?> body = e.getResponseBodyAs(Map.class);
+            if (body != null && body.get("detail") instanceof String detail) return detail;
+        } catch (RestClientException | IllegalStateException ignored) {
+            // not JSON
+        }
+        return "This explanation cannot be evaluated";
+    }
+
+    private static DependencyException feynmanFailure(HttpStatus status, String problem, Exception cause) {
+        log.error("Feynman evaluation failed with {}: {}", status.value(), cause.getClass().getSimpleName());
+        return new DependencyException(status,
+                "The explanation checker " + problem + ". Nothing was recorded; please try again.");
     }
 
     public static class ConceptData {

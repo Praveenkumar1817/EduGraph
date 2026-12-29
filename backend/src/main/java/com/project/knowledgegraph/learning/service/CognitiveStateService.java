@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.learning.dto.ConceptLearningState;
 import com.project.knowledgegraph.learning.dto.ConceptStateDto;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
@@ -81,6 +82,63 @@ public class CognitiveStateService {
         return new FsrsUpdate(newStability, newDifficulty, lapses);
     }
 
+    /** The stored states of one user by concept id, read with a single query. */
+    public Map<String, ConceptLearningState> findStates(String userId) {
+        Map<String, ConceptLearningState> states = new HashMap<>();
+        for (Map<String, Object> row : neo4jClient.query("""
+                MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c:Concept)
+                RETURN c.id AS conceptId,
+                       s.pMastery AS pMastery,
+                       s.stability AS stability,
+                       s.lastReviewedAt AS lastReviewedAt,
+                       s.channelSource AS channelSource
+                """)
+                .bind(userId).to("uid")
+                .fetch().all()) {
+            // The states these two create hold assumptions, stamped with the time they were created.
+            boolean reviewed = row.get("channelSource") != null
+                    && !Set.of("MIGRATION", "UPSTREAM_DIAGNOSTIC").contains(String.valueOf(row.get("channelSource")));
+            states.put(String.valueOf(row.get("conceptId")), new ConceptLearningState(
+                    row.get("pMastery") instanceof Number n ? n.doubleValue() : null,
+                    row.get("stability") instanceof Number n ? n.doubleValue() : null,
+                    reviewed && row.get("lastReviewedAt") != null ? String.valueOf(row.get("lastReviewedAt")) : null,
+                    reviewed ? ConceptLearningState.Status.REVIEWED : ConceptLearningState.Status.UNREVIEWED));
+        }
+        return states;
+    }
+
+    /**
+     * The evaluation of a session that already updated this state, if any. It is stored with the state, so it is also
+     * known when the caller's own record of it was lost. Call it in the Neo4j transaction of the update: a query outside
+     * of it but inside a JPA transaction would tie all further Neo4j work to that one.
+     */
+    public Optional<String> findAppliedEvaluation(String userId, String conceptId, String sessionId) {
+        return neo4jClient.query("""
+                MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(:Concept {id: $cid})
+                RETURN coalesce(s.appliedEvaluations, []) AS applied
+                LIMIT 1
+                """)
+                .bind(userId).to("uid")
+                .bind(conceptId).to("cid")
+                .fetch().one()
+                .map(row -> row.get("applied")).filter(List.class::isInstance).map(List.class::cast)
+                .flatMap(applied -> ((List<?>) applied).stream().map(String::valueOf)
+                        .filter(entry -> entry.startsWith(sessionId + "/")).findFirst())
+                .map(entry -> entry.substring(sessionId.length() + 1));
+    }
+
+    /** Has to run in the transaction of the update it is the receipt for. Sessions expire, so the last ones are enough. */
+    public void markEvaluationApplied(String userId, String conceptId, String sessionId, String evaluationId) {
+        neo4jClient.query("""
+                MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(:Concept {id: $cid})
+                SET s.appliedEvaluations = (coalesce(s.appliedEvaluations, []) + $entry)[-50..]
+                """)
+                .bind(userId).to("uid")
+                .bind(conceptId).to("cid")
+                .bind(sessionId + "/" + evaluationId).to("entry")
+                .run();
+    }
+
     public ConceptStateDto updateFromObservation(
             String userId,
             String conceptId,
@@ -90,9 +148,11 @@ public class CognitiveStateService {
         String uid = (userId == null || userId.isBlank()) ? GraphMetricsService.DEFAULT_USER_ID : userId.trim();
         String now = Instant.now().toString();
 
-        // Ensure User and ConceptState exist
+        // Ensure User and ConceptState exist. Setting a property locks the student, so that parallel
+        // observations do not both create the state; merging an existing node does not lock it.
         neo4jClient.query("""
                 MERGE (u:User {id: $uid})
+                SET u.id = $uid
                 WITH u
                 MATCH (c:Concept {id: $cid})
                 OPTIONAL MATCH (u)-[:HAS_STATE]->(existing:ConceptState)-[:FOR_CONCEPT]->(c)

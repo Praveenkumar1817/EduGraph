@@ -4,8 +4,13 @@ import com.project.knowledgegraph.intelligence.domain.StudentLearningMemory;
 import com.project.knowledgegraph.intelligence.repository.StudentLearningMemoryRepository;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Module H: Evidence-based Learning Memory.
@@ -13,6 +18,10 @@ import java.util.List;
  */
 @Service
 public class LearningMemoryService {
+
+    public static final String MISCONCEPTION = "MISCONCEPTION";
+    static final String OPEN = "OPEN";
+    static final String RESOLVED = "RESOLVED";
 
     private final StudentLearningMemoryRepository memoryRepo;
 
@@ -46,6 +55,44 @@ public class LearningMemoryService {
         mem.setConfidence(Math.max(0.10, Math.min(0.98, mem.getConfidence() + delta)));
         mem.setLastValidatedAt(Instant.now());
         return memoryRepo.save(mem);
+    }
+
+    /**
+     * Records a claim that contradicts the material. The same misconception stays one memory that gains evidence, and
+     * one that was resolved is opened again.
+     *
+     * @param knownId the open misconception that the claim repeats in other words, or null
+     */
+    public StudentLearningMemory recordMisconception(
+            String userId, String conceptId, String knownId, String claim, String summary, String evidenceQuote, String sourceChunkId) {
+        String normalized = claim.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        String key = Optional.ofNullable(knownId).flatMap(memoryRepo::findById)
+                .filter(m -> userId.equals(m.getUserId()) && MISCONCEPTION.equals(m.getMemoryType()))
+                .map(StudentLearningMemory::getMemoryKey)
+                .orElseGet(() -> MISCONCEPTION + ":" + conceptId + ":"
+                        + UUID.nameUUIDFromBytes(normalized.getBytes(StandardCharsets.UTF_8)));
+
+        StudentLearningMemory mem = recordEvidence(userId, key, MISCONCEPTION, conceptId, summary, true);
+        mem.setClaim(claim);
+        mem.setEvidenceQuote(evidenceQuote);
+        mem.setSourceChunkId(sourceChunkId);
+        mem.setResolutionStatus(OPEN);
+        mem.setResolvedAt(null);
+        return memoryRepo.save(mem);
+    }
+
+    public List<StudentLearningMemory> getOpenMisconceptions(String userId, String conceptId) {
+        return memoryRepo.findTop10ByUserIdAndConceptIdAndResolutionStatusOrderByLastValidatedAtDesc(userId, conceptId, OPEN);
+    }
+
+    /** Closes those of the given misconceptions that are open, and returns them. */
+    public List<StudentLearningMemory> resolveMisconceptions(String userId, String conceptId, Collection<String> ids) {
+        if (ids.isEmpty()) return List.of();
+        return getOpenMisconceptions(userId, conceptId).stream().filter(m -> ids.contains(m.getId())).map(m -> {
+            m.setResolutionStatus(RESOLVED);
+            m.setResolvedAt(Instant.now());
+            return memoryRepo.save(m);
+        }).toList();
     }
 
     public List<StudentLearningMemory> getMemories(String userId) {

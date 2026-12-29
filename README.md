@@ -78,6 +78,13 @@ cd backend
 ./mvnw test                                  # unit tests, no services needed
 ./mvnw test -Dtest=GraphQueryScopingIT       # needs Neo4j only; rolls back everything it writes
 ./mvnw test -Dtest=DbmsExamWorkflowE2EIT     # needs Docker, the AI service (8000) and the backend (8081) running
+./mvnw test -Dtest=FeynmanTeachBackE2EIT     # needs the same; removes the data it creates
+
+cd ../ai-service
+python -m pytest                             # loads the real models
+
+cd ../frontend
+npm test                                     # needs Node.js 22.6 or later
 ```
 
 ---
@@ -86,6 +93,10 @@ cd backend
 - **Knowledge Graph Visualization:** Explore prerequisite dependencies between core technical concepts.
 - **Resource Management:** Upload PDFs and view learning resources mapped directly to the graph.
 - **PDF Chunking Engine:** Uploaded PDFs are automatically parsed by Apache PDFBox, chunked into overlapping segments, and securely saved into the Neo4j graph structure (Resource -> Section -> Chunk).
+- **Teach-Back:** Explain a concept in your own words. Each sentence is compared with your uploaded material, with quotes, and mistakes are kept as misconceptions to revisit.
+- **Forecast and What-If:** On the graph page, move up to 14 days ahead to see what you will forget, or assume a concept is mastered to see what it unlocks. Neither changes your progress.
+
+How the last two work, their API and settings: [Feynman Teach-Back and Graph Simulator](docs/architecture/teach-back-and-simulator.md).
 
 ## ?? Contribution Guidelines
 1. Always create a new branch for your feature: `git checkout -b feature-name`

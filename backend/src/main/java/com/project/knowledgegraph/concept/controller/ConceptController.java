@@ -1,9 +1,13 @@
 package com.project.knowledgegraph.concept.controller;
 
+import com.project.knowledgegraph.auth.PrincipalResolver;
 import com.project.knowledgegraph.concept.domain.Concept;
 import com.project.knowledgegraph.concept.service.ConceptService;
+import com.project.knowledgegraph.learning.dto.ConceptLearningState;
+import com.project.knowledgegraph.learning.service.CognitiveStateService;
 import com.project.knowledgegraph.resource.domain.Resource;
 import com.project.knowledgegraph.resource.service.ResourceService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,15 +21,27 @@ import java.util.Optional;
 public class ConceptController {
     private final ConceptService conceptService;
     private final ResourceService resourceService;
+    private final CognitiveStateService cognitiveStateService;
+    private final PrincipalResolver principalResolver;
 
-    public ConceptController(ConceptService conceptService, ResourceService resourceService) {
+    public ConceptController(
+            ConceptService conceptService,
+            ResourceService resourceService,
+            CognitiveStateService cognitiveStateService,
+            PrincipalResolver principalResolver) {
         this.conceptService = conceptService;
         this.resourceService = resourceService;
+        this.cognitiveStateService = cognitiveStateService;
+        this.principalResolver = principalResolver;
     }
 
     @GetMapping
-    public List<Concept> getAllConcepts() {
-        return conceptService.getAllConcepts();
+    public List<ConceptGraphNode> getAllConcepts(HttpServletRequest request) {
+        Map<String, ConceptLearningState> states = principalResolver.identify(request)
+                .map(cognitiveStateService::findStates).orElse(Map.of());
+        return conceptService.getAllConcepts().stream()
+                .map(c -> new ConceptGraphNode(c, states.getOrDefault(c.getId(), ConceptLearningState.UNKNOWN)))
+                .toList();
     }
 
     @GetMapping("/{id}")

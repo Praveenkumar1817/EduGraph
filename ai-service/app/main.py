@@ -9,6 +9,7 @@ from app.config import (
 )
 
 from app.routes.embedding_routes import router
+from app.routes.nlp_routes import router as nlp_router
 from app.routes.recommendation_routes import router as recommendation_router
 from app.services.embedding_service import embedding_service
 from app.services.ollama_client import ollama_client
@@ -37,6 +38,7 @@ app = FastAPI(
 
 app.include_router(router)
 app.include_router(recommendation_router)
+app.include_router(nlp_router)
 
 
 @app.get("/health")

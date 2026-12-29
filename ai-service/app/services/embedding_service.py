@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import re
+import threading
 from typing import Dict, List, Optional, Tuple
 
 from keybert import KeyBERT
@@ -24,6 +25,7 @@ class EmbeddingService:
         self.model = None
         self.kw_model = None
         self.nli_model = None
+        self._nli_lock = threading.Lock()
         self.load_model()
 
     def load_model(self):
@@ -208,9 +210,11 @@ class EmbeddingService:
         return filtered
 
     def _ensure_nli_model(self):
-        if self.nli_model is None:
-            logger.info("Lazy-loading local NLI model: cross-encoder/nli-deberta-v3-xsmall")
-            self.nli_model = CrossEncoder("cross-encoder/nli-deberta-v3-xsmall")
+        # Requests run in threads. Two of them loading a model at once leave one without weights, for good.
+        with self._nli_lock:
+            if self.nli_model is None:
+                logger.info("Lazy-loading local NLI model: cross-encoder/nli-deberta-v3-xsmall")
+                self.nli_model = CrossEncoder("cross-encoder/nli-deberta-v3-xsmall")
 
     def _batch_nli(self, pairs: List[tuple], max_chars: Optional[int] = 512) -> List[dict]:
         """Run NLI classification on a batch of (premise, hypothesis) pairs, each cut to max_chars."""

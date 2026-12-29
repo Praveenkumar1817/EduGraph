@@ -21,6 +21,9 @@ spring:
     properties:
       hibernate:
         format_sql: true
+        # Return the connection after each transaction. Otherwise a request keeps it while it waits for the AI service,
+        # and ten slow evaluations are enough to block every other request.
+        connection.handling_mode: DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION
   neo4j:
     uri: bolt://localhost:7687
     authentication:
@@ -37,6 +40,11 @@ edugraph:
     token-ttl: ${EDUGRAPH_AUTH_TOKEN_TTL:12h}
     # Enables POST /api/auth/token for callers presenting this key in X-Issuer-Key.
     issuer-key: ${EDUGRAPH_AUTH_ISSUER_KEY:}
+  feynman:
+    ai-url: ${EDUGRAPH_FEYNMAN_AI_URL:http://localhost:8000/api/nlp/feynman-evaluate}
+    ai-timeout: ${EDUGRAPH_FEYNMAN_AI_TIMEOUT:30s}
+    # How long after its start a learning session still accepts explanations.
+    session-ttl: ${EDUGRAPH_FEYNMAN_SESSION_TTL:24h}
 
 management:
   endpoints:

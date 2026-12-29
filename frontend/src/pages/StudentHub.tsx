@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
+import LearningOutlook from '../components/LearningOutlook';
 import {
   BookOpen,
   Sparkles,
@@ -51,6 +52,7 @@ export default function StudentHub() {
   const [searching, setSearching] = useState(false);
   const [searchResult, setSearchResult] = useState<any>(null);
   const [topGaps, setTopGaps] = useState<any[]>([]);
+  const [outlookVersion, setOutlookVersion] = useState(0);
 
   const loadBase = async () => {
     try {
@@ -108,6 +110,7 @@ export default function StudentHub() {
         targetName: card.front
       });
       loadBase();
+      setOutlookVersion((v) => v + 1);
       if (cardIndex < flashcards.length - 1) {
         setCardIndex(cardIndex + 1);
         setFlipped(false);
@@ -128,13 +131,13 @@ export default function StudentHub() {
         actionType: 'MARK_MASTERED',
         targetId: currentQ.conceptId,
         targetName: currentQ.answer
-      }).catch(() => {});
+      }).then(() => setOutlookVersion((v) => v + 1)).catch(() => {});
     } else {
       axios.post('/api/learning/behavior', {
         actionType: 'MARK_NEEDS_REVIEW',
         targetId: currentQ.conceptId,
         targetName: currentQ.answer
-      }).catch(() => {});
+      }).then(() => setOutlookVersion((v) => v + 1)).catch(() => {});
     }
   };
 
@@ -237,6 +240,8 @@ export default function StudentHub() {
             </Link>
           </div>
         </div>
+
+        <LearningOutlook version={outlookVersion} recommendations={recommendations} />
 
         {/* Clean 3-Tab Switcher */}
         <div className="flex flex-wrap gap-2 bg-slate-900/60 p-1.5 rounded-xl border border-slate-800 w-fit">

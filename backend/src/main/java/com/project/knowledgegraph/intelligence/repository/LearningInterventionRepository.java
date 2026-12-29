@@ -17,4 +17,13 @@ public interface LearningInterventionRepository extends JpaRepository<LearningIn
     @Modifying
     @Query("UPDATE LearningIntervention i SET i.status = 'EVALUATED' WHERE i.id = :id AND i.status <> 'EVALUATED'")
     int claimForEvaluation(String id);
+
+    /**
+     * Locks the row of an unfinished session until the end of the transaction. Returns 0 if it was completed already.
+     * This is an update and not a locking read, because it has to see the committed row and not a cached entity. For
+     * the same reason it clears the persistence context: what the request read before the evaluation can be outdated.
+     */
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE LearningIntervention i SET i.status = i.status WHERE i.id = :id AND i.status = 'EXECUTED'")
+    int holdIfOpen(String id);
 }

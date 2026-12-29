@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -37,6 +38,18 @@ public class PrincipalResolver {
     public PrincipalResolver(TokenService tokenService, @Value("${edugraph.auth.demo-mode:false}") boolean demoMode) {
         this.tokenService = tokenService;
         this.demoMode = demoMode;
+    }
+
+    /**
+     * The caller of an endpoint that is open to everyone but shows more to a known user. Whoever cannot be identified
+     * is anonymous here, not rejected.
+     */
+    public Optional<String> identify(HttpServletRequest request) {
+        try {
+            return Optional.of(resolve(request).userId());
+        } catch (AuthException e) {
+            return Optional.empty();
+        }
     }
 
     AuthPrincipal resolve(HttpServletRequest request) {

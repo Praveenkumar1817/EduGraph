@@ -41,6 +41,25 @@ public class StudentLearningMemory {
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    // Only set for the memory type MISCONCEPTION
+
+    /** What the student wrote. */
+    @Column(columnDefinition = "TEXT")
+    private String claim;
+
+    /** The sentence of the material that contradicts it, and the chunk it is in. */
+    @Column(columnDefinition = "TEXT")
+    private String evidenceQuote;
+
+    @Column(length = 64)
+    private String sourceChunkId;
+
+    /** OPEN or RESOLVED */
+    @Column(length = 16)
+    private String resolutionStatus;
+
+    private Instant resolvedAt;
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public String getUserId() { return userId; }
@@ -60,4 +79,14 @@ public class StudentLearningMemory {
     public Instant getLastValidatedAt() { return lastValidatedAt; }
     public void setLastValidatedAt(Instant lastValidatedAt) { this.lastValidatedAt = lastValidatedAt; }
     public Instant getCreatedAt() { return createdAt; }
+    public String getClaim() { return claim; }
+    public void setClaim(String claim) { this.claim = claim; }
+    public String getEvidenceQuote() { return evidenceQuote; }
+    public void setEvidenceQuote(String evidenceQuote) { this.evidenceQuote = evidenceQuote; }
+    public String getSourceChunkId() { return sourceChunkId; }
+    public void setSourceChunkId(String sourceChunkId) { this.sourceChunkId = sourceChunkId; }
+    public String getResolutionStatus() { return resolutionStatus; }
+    public void setResolutionStatus(String resolutionStatus) { this.resolutionStatus = resolutionStatus; }
+    public Instant getResolvedAt() { return resolvedAt; }
+    public void setResolvedAt(Instant resolvedAt) { this.resolvedAt = resolvedAt; }
 }

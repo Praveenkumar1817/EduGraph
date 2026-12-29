@@ -9,4 +9,6 @@ import java.util.Optional;
 public interface StudentLearningMemoryRepository extends JpaRepository<StudentLearningMemory, String> {
     List<StudentLearningMemory> findByUserIdOrderByConfidenceDesc(String userId);
     Optional<StudentLearningMemory> findByUserIdAndMemoryKey(String userId, String memoryKey);
+    List<StudentLearningMemory> findTop10ByUserIdAndConceptIdAndResolutionStatusOrderByLastValidatedAtDesc(
+            String userId, String conceptId, String resolutionStatus);
 }

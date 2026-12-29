@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
+import FeynmanPanel from '../components/FeynmanPanel';
+import MisconceptionPanel from '../components/MisconceptionPanel';
 import {
   Brain,
   Target,
@@ -36,8 +38,13 @@ export default function IntelligencePage() {
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [lastEvaluation, setLastEvaluation] = useState<any>(null);
+  const [explaining, setExplaining] = useState(false);
+  const sessionRef = useRef<HTMLDivElement>(null);
+  const sessionId = activeSession?.intervention?.id;
 
   const headers = { 'X-User-Id': userId };
+  // An answer can arrive after the learner was switched, and must not show one learner's data to another
+  const currentUser = useRef(userId);
 
   const loadAll = async () => {
     setLoading(true);
@@ -50,6 +57,7 @@ export default function IntelligencePage() {
         axios.get('/api/intelligence/memory', { headers }),
         axios.get('/api/intelligence/diagnoses', { headers })
       ]);
+      if (currentUser.current !== userId) return;
       setContext(ctxRes.data);
       setStrategy(stratRes.data);
       setWorkflows(wfRes.data || []);
@@ -59,13 +67,19 @@ export default function IntelligencePage() {
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (currentUser.current === userId) setLoading(false);
     }
   };
 
   useEffect(() => {
+    currentUser.current = userId;
     loadAll();
   }, [userId]);
+
+  useEffect(() => {
+    setExplaining(false);
+    if (sessionId) sessionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [sessionId]);
 
   const handleStartWorkflow = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,6 +145,7 @@ export default function IntelligencePage() {
         conceptId: bestAction.conceptId,
         interventionType: bestAction.selectedAction
       }, { headers });
+      if (currentUser.current !== userId) return;
       setActiveSession(res.data);
       setActiveWorkflowId(null);
       setQuizAnswers({});
@@ -188,7 +203,11 @@ export default function IntelligencePage() {
           <div className="flex items-center gap-2">
             <select
               value={userId}
-              onChange={(e) => setUserId(e.target.value)}
+              onChange={(e) => {
+                setUserId(e.target.value);
+                setActiveSession(null); // it belongs to the previous learner
+                setLastEvaluation(null);
+              }}
               className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
             >
               <option value="default-user">Learner: default-user</option>
@@ -264,7 +283,7 @@ export default function IntelligencePage() {
 
         {/* Active Learning Session + Outcome Evaluation */}
         {(activeSession || lastEvaluation) && (
-          <div className="bg-slate-900/60 border border-emerald-500/35 rounded-2xl p-6 space-y-4">
+          <div ref={sessionRef} className="bg-slate-900/60 border border-emerald-500/35 rounded-2xl p-6 space-y-4">
             {lastEvaluation?.outcome && (
               <div className="bg-emerald-950/30 border border-emerald-500/35 rounded-xl p-4 text-xs text-emerald-200">
                 <div className="font-bold text-sm text-white mb-1">
@@ -288,14 +307,33 @@ export default function IntelligencePage() {
                   </div>
                 </div>
 
-                {activeSession.explanation && (
+                {/* Both show sentences of the material, which would defeat explaining from memory */}
+                {explaining && (
+                  <div className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-400">
+                    The grounded explanation and the assessment are hidden while you write from memory.
+                    <button type="button" onClick={() => setExplaining(false)} className="shrink-0 font-semibold text-indigo-300 hover:text-white">
+                      Show them
+                    </button>
+                  </div>
+                )}
+                {!explaining && activeSession.explanation && (
                   <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-200 leading-relaxed">
                     <div className="font-semibold text-indigo-300 mb-1">Grounded Explanation</div>
                     {activeSession.explanation}
                   </div>
                 )}
 
-                {activeSession.assessment?.questions?.length > 0 && (
+                <FeynmanPanel
+                  key={sessionId}
+                  sessionId={sessionId}
+                  conceptId={activeSession.intervention.conceptId}
+                  conceptName={activeSession.intervention.conceptName}
+                  headers={headers}
+                  onWritingChange={setExplaining}
+                  onEvaluated={loadAll}
+                />
+
+                {!explaining && activeSession.assessment?.questions?.length > 0 && (
                   <div className="space-y-3">
                     <div className="text-xs font-semibold uppercase text-slate-400">Follow-Up Assessment</div>
                     {activeSession.assessment.questions.map((q: any, qIdx: number) => (
@@ -321,16 +359,24 @@ export default function IntelligencePage() {
                   </div>
                 )}
 
-                <button
-                  onClick={handleSubmitSessionAssessment}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold"
-                >
-                  Submit Assessment &amp; Evaluate Outcome
-                </button>
+                {!explaining && (
+                  <button
+                    onClick={handleSubmitSessionAssessment}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold"
+                  >
+                    Submit Assessment &amp; Evaluate Outcome
+                  </button>
+                )}
               </div>
             )}
           </div>
         )}
+
+        <MisconceptionPanel
+          memories={memories}
+          conceptName={(id) => interventions.find((row) => row.intervention.conceptId === id)?.intervention.conceptName}
+          onRevisit={(conceptId) => handleExecuteStrategyAction({ conceptId, selectedAction: 'TARGETED_EXPLANATION' })}
+        />
 
         {/* Goal Workflow Creator & Active Workflows */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
