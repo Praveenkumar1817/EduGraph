@@ -37,6 +37,7 @@ public class AiServiceClient {
     private final String AI_RERANK_URL = "http://localhost:8000/api/recommendations/rerank";
     private final String AI_MICRO_QUIZ_URL = "http://localhost:8000/api/recommendations/micro-quiz";
     private final String AI_VERIFY_EXPLANATION_URL = "http://localhost:8000/api/recommendations/verify-explanation";
+    private final String AI_STUDY_DECK_URL = "http://localhost:8000/api/recommendations/study-deck";
     private final RestTemplate restTemplate;
     private final String feynmanUrl;
     private final RestTemplate feynmanTemplate;
@@ -327,6 +328,26 @@ public class AiServiceClient {
             }
         } catch (Exception e) {
             System.err.println("Failed to verify explanation: " + e.getMessage());
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> buildStudyDeck(List<Map<String, Object>> items) {
+        if (items == null || items.isEmpty()) return null;
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> requestBody = Map.of("items", items);
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
+
+        try {
+            ResponseEntity<Map> response = restTemplate.postForEntity(AI_STUDY_DECK_URL, request, Map.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return (Map<String, Object>) response.getBody();
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to build study deck from AI service: " + e.getMessage());
         }
         return null;
     }

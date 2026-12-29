@@ -176,8 +176,18 @@ public class LearningController {
     }
 
     @GetMapping("/flashcards")
-    public Map<String, Object> getFlashcards(@RequestParam(value = "topic", required = false) String topic) {
-        return learningService.getFlashcardsAndQuiz(topic);
+    public Map<String, Object> getFlashcards(
+            @RequestParam(value = "topic", required = false) String topic,
+            @RequestParam(value = "userId", required = false) String userId) {
+        return learningService.getFlashcardsAndQuiz(topic, userId);
+    }
+
+    @PostMapping("/flashcards/review")
+    public ResponseEntity<Map<String, Object>> reviewFlashcard(@RequestBody Map<String, Object> payload) {
+        String conceptId = String.valueOf(payload.get("conceptId"));
+        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        int grade = payload.get("grade") instanceof Number n ? n.intValue() : 3;
+        return ResponseEntity.ok(learningService.reviewFlashcard(conceptId, userId, grade));
     }
 
     @PostMapping("/compare-notes")

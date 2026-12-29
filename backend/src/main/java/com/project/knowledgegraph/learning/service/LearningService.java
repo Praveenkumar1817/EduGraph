@@ -676,6 +676,11 @@ public class LearningService {
     }
 
     public Map<String, Object> getFlashcardsAndQuiz(String topic) {
+        return getFlashcardsAndQuiz(topic, GraphMetricsService.DEFAULT_USER_ID);
+    }
+
+    public Map<String, Object> getFlashcardsAndQuiz(String topic, String userId) {
+        String uid = (userId == null || userId.isBlank()) ? GraphMetricsService.DEFAULT_USER_ID : userId.trim();
         String filterTopic = (topic != null && !topic.isBlank() && !"ALL".equalsIgnoreCase(topic.trim()))
                 ? topic.trim()
                 : null;
@@ -683,10 +688,11 @@ public class LearningService {
         Collection<Map<String, Object>> rows = neo4jClient.query("""
                 MATCH (r:Resource)-[:COVERS]->(c:Concept)
                 WHERE $topic IS NULL OR coalesce(r.topic, 'General') = $topic
+                OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c)
                 OPTIONAL MATCH (ch:Chunk {resourceId: r.id})-[rel:MENTIONS]->(c)
-                WITH c, r, ch, coalesce(rel.similarity, 0.5) AS sim
+                WITH c, r, s, ch, coalesce(rel.similarity, 0.5) AS sim
                 ORDER BY sim DESC
-                WITH c, r, collect(DISTINCT CASE WHEN ch IS NOT NULL THEN {
+                WITH c, r, s, collect(DISTINCT CASE WHEN ch IS NOT NULL THEN {
                     content: ch.content,
                     pageNumber: ch.pageNumber
                 } END)[0] AS bestChunk
@@ -696,6 +702,9 @@ public class LearningService {
                        coalesce(c.domain, 'General') AS domain,
                        coalesce(c.description, '') AS description,
                        c.masteryStatus AS masteryStatus,
+                       coalesce(s.pMastery, CASE WHEN c.masteryStatus = 'MASTERED' THEN 0.90 ELSE 0.20 END) AS pMastery,
+                       coalesce(s.stability, CASE WHEN c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
+                       s.lastReviewedAt AS lastReviewedAt,
                        r.id AS resourceId,
                        r.title AS resourceTitle,
                        coalesce(r.topic, 'General') AS topic,
@@ -704,8 +713,42 @@ public class LearningService {
                 LIMIT 24
                 """)
                 .bind(filterTopic).to("topic")
+                .bind(uid).to("uid")
                 .fetch()
                 .all();
+
+        List<Map<String, Object>> deckInputs = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            double pM = ((Number) r.get("pMastery")).doubleValue();
+            double stab = ((Number) r.get("stability")).doubleValue();
+            String lastRev = r.get("lastReviewedAt") != null ? String.valueOf(r.get("lastReviewedAt")) : null;
+            double ret = CognitiveStateService.computeRetrievability(stab, lastRev);
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("conceptId", String.valueOf(r.get("conceptId")));
+            item.put("conceptName", String.valueOf(r.get("conceptName")));
+            item.put("domain", String.valueOf(r.get("domain")));
+            item.put("description", String.valueOf(r.get("description")));
+            item.put("content", cleanStudyExcerpt(String.valueOf(r.get("rawContent")), String.valueOf(r.get("conceptName"))));
+            item.put("resourceId", String.valueOf(r.get("resourceId")));
+            item.put("resourceTitle", String.valueOf(r.get("resourceTitle")));
+            item.put("pageNumber", r.get("pageNumber") instanceof Number n ? n.intValue() : 1);
+            item.put("masteryPct", (int) Math.round(pM * 100.0));
+            item.put("retrievabilityPct", (int) Math.round(ret * 100.0));
+            deckInputs.add(item);
+        }
+
+        // Order by FSRS forgetting urgency first (lowest retrievability, then lowest mastery)
+        deckInputs.sort((a, b) -> {
+            int retCmp = Integer.compare((Integer) a.get("retrievabilityPct"), (Integer) b.get("retrievabilityPct"));
+            if (retCmp != 0) return retCmp;
+            return Integer.compare((Integer) a.get("masteryPct"), (Integer) b.get("masteryPct"));
+        });
+
+        Map<String, Object> aiDeck = aiServiceClient.buildStudyDeck(deckInputs);
+        if (aiDeck != null && aiDeck.get("flashcards") != null && aiDeck.get("quiz") != null) {
+            return aiDeck;
+        }
 
         Map<String, List<String>> namesByDomain = new HashMap<>();
         List<String> allNames = new ArrayList<>();
@@ -791,6 +834,17 @@ public class LearningService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("flashcards", flashcards);
         out.put("quiz", quiz);
+        return out;
+    }
+
+    public Map<String, Object> reviewFlashcard(String conceptId, String userId, int grade) {
+        int clampedGrade = Math.max(1, Math.min(4, grade));
+        recordBehavior(clampedGrade == 1 ? "MARK_NEEDS_REVIEW" : "FLASHCARD_REVIEW", conceptId, null, String.valueOf(clampedGrade));
+        ConceptStateDto updated = cognitiveStateService.updateFromObservation(userId, conceptId, "QUIZ_ANSWER", (double) clampedGrade);
+        int nextDays = Math.max(0, (int) Math.round(1.588 * updated.stability()));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("state", updated);
+        out.put("nextReviewInDays", nextDays);
         return out;
     }
 

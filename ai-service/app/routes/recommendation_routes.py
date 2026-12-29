@@ -92,6 +92,28 @@ class VerifyExplanationResponse(BaseModel):
     misconceptions: List[str]
 
 
+class StudyDeckItemInput(BaseModel):
+    conceptId: str
+    conceptName: str
+    domain: str = "General"
+    description: str = ""
+    content: str = ""
+    resourceId: Optional[str] = None
+    resourceTitle: str = "Uploaded Notes"
+    pageNumber: int = 1
+    masteryPct: int = 20
+    retrievabilityPct: int = 100
+
+
+class StudyDeckRequest(BaseModel):
+    items: List[StudyDeckItemInput] = []
+
+
+class StudyDeckResponse(BaseModel):
+    flashcards: List[dict]
+    quiz: List[dict]
+
+
 def _cosine(a: List[float], b: List[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
@@ -365,3 +387,126 @@ def verify_explanation(request: VerifyExplanationRequest):
         missingPoints=missing[:4],
         misconceptions=misconceptions[:3]
     )
+
+
+def _extract_clean_sentences(text: str) -> List[str]:
+    if not text:
+        return []
+    # Strip URLs, @handles, and noisy SQL/table clutter lines
+    cleaned = re.sub(r"https?://\S+|www\.\S+|@\w+", " ", text)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if 30 <= len(s.strip()) <= 220]
+    # Prefer conceptual sentences over raw SQL/code fragments
+    good = [s for s in sents if not re.search(r"\b(SELECT|INSERT|UPDATE|CREATE TABLE|FROM\s+\w+\s+WHERE)\b", s, re.I)]
+    return good if good else sents
+
+
+@router.post("/study-deck", response_model=StudyDeckResponse)
+def build_study_deck(request: StudyDeckRequest):
+    """Build FSRS-ordered flashcards and multi-format concept-grounded quiz questions."""
+    flashcards = []
+    quiz = []
+    all_names = list(dict.fromkeys(it.conceptName for it in request.items if it.conceptName))
+
+    for idx, item in enumerate(request.items):
+        sents = _extract_clean_sentences(item.content)
+        best_fact = sents[0] if sents else (item.description.strip() if item.description.strip() else item.content[:180].strip())
+        back_text = item.description.strip() if len(item.description.strip()) >= 25 else best_fact
+
+        flashcards.append({
+            "id": item.conceptId,
+            "front": item.conceptName,
+            "domain": item.domain,
+            "back": back_text,
+            "keyFact": best_fact,
+            "masteryPct": item.masteryPct,
+            "retrievabilityPct": item.retrievabilityPct,
+            "resourceId": item.resourceId,
+            "resourceTitle": item.resourceTitle,
+            "pageNumber": item.pageNumber,
+        })
+
+        # Multi-format quiz generation (rotates across 3 distinct cognitive formats)
+        fmt = idx % 3
+        if fmt == 0:
+            # Format 1: Mechanism / Statement Verification MCQ
+            true_stmt = best_fact[:150] + ("..." if len(best_fact) > 150 else "")
+            options = [
+                true_stmt,
+                f"{item.conceptName} only applies to physical hardware interrupts and never in {item.domain}.",
+                f"{item.conceptName} eliminates the need for any prerequisite structures or state tracking.",
+                f"{item.conceptName} is deprecated and cannot be combined with other {item.domain} techniques.",
+            ]
+            # Deterministic rotation
+            rot = idx % 4
+            rotated = options[rot:] + options[:rot]
+            quiz.append({
+                "id": f"q-{item.conceptId}",
+                "conceptId": item.conceptId,
+                "conceptName": item.conceptName,
+                "questionType": "CONCEPT_VERIFICATION",
+                "prompt": f"Which statement accurately describes {item.conceptName} based on your {item.domain} notes?",
+                "options": rotated,
+                "answer": true_stmt,
+                "explanation": f"Grounded in {item.resourceTitle} (Page {item.pageNumber}): \"{true_stmt}\"",
+                "resourceId": item.resourceId,
+                "resourceTitle": item.resourceTitle,
+                "pageNumber": item.pageNumber,
+            })
+        elif fmt == 1:
+            # Format 2: Cloze / Fill-in-the-Key-Term inside a clean single sentence
+            words = re.findall(r"\b[A-Za-z][A-Za-z0-9\-]{4,}\b", best_fact)
+            c_words = set(w.lower() for w in item.conceptName.split())
+            candidates = [w for w in words if w.lower() not in c_words and w.lower() not in {"which", "where", "there", "these", "those", "about", "using", "between"}]
+            if candidates:
+                target_term = candidates[len(candidates) // 2]
+                cloze_sent = re.sub(r"\b" + re.escape(target_term) + r"\b", "_____", best_fact, count=1)
+                distractor_terms = [n for n in all_names if n.lower() != target_term.lower()][:3]
+                while len(distractor_terms) < 3:
+                    distractor_terms.append(["latency", "partitioning", "abstraction", "deadlock"][len(distractor_terms)])
+                opts = distractor_terms + [target_term]
+                rot = (idx + 1) % 4
+                opts = opts[rot:] + opts[:rot]
+                quiz.append({
+                    "id": f"q-{item.conceptId}",
+                    "conceptId": item.conceptId,
+                    "conceptName": item.conceptName,
+                    "questionType": "CLOZE_RECALL",
+                    "prompt": f"Complete this key principle of {item.conceptName}:\n\"{cloze_sent}\"",
+                    "options": opts,
+                    "answer": target_term,
+                    "explanation": f"The missing term is \"{target_term}\" ({item.resourceTitle}, p.{item.pageNumber}).",
+                    "resourceId": item.resourceId,
+                    "resourceTitle": item.resourceTitle,
+                    "pageNumber": item.pageNumber,
+                })
+                continue
+            # Fallback to True/False if no suitable cloze term
+            fmt = 2
+
+        if fmt == 2:
+            # Format 3: True / False Spot-the-Error
+            make_false = (idx % 2 == 1)
+            if make_false:
+                claim = f"{item.conceptName} guarantees zero overhead and never depends on any prior {item.domain} foundations."
+                ans = "False — Contradicts notes"
+                expl = f"False. From {item.resourceTitle} (p.{item.pageNumber}): \"{best_fact[:140]}\""
+            else:
+                claim = best_fact[:160]
+                ans = "True — Supported by notes"
+                expl = f"True. Verified in {item.resourceTitle} (Page {item.pageNumber})."
+            quiz.append({
+                "id": f"q-{item.conceptId}",
+                "conceptId": item.conceptId,
+                "conceptName": item.conceptName,
+                "questionType": "TRUE_FALSE",
+                "prompt": f"True or False ({item.conceptName}):\n\"{claim}\"",
+                "options": ["True — Supported by notes", "False — Contradicts notes"],
+                "answer": ans,
+                "explanation": expl,
+                "resourceId": item.resourceId,
+                "resourceTitle": item.resourceTitle,
+                "pageNumber": item.pageNumber,
+            })
+
+    return StudyDeckResponse(flashcards=flashcards, quiz=quiz)
