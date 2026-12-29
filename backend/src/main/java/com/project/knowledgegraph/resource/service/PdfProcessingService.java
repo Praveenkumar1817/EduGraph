@@ -30,10 +30,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.UUID;
+import java.util.*;
 
 @Service
 public class PdfProcessingService {
@@ -177,7 +174,8 @@ public class PdfProcessingService {
     }
 
     private void createSectionAndIndexPages(Resource resource, String sectionTitle, List<String> pages, String jobId) {
-        int totalPages = Math.max(1, pages.size());
+        List<String> cleanedPages = cleanExtractedPages(pages, resource.getTitle());
+        int totalPages = Math.max(1, cleanedPages.size());
         Section section = new Section();
         section.setId("sec-" + UUID.randomUUID().toString().substring(0, 8));
         section.setResourceId(resource.getId());
@@ -187,19 +185,102 @@ public class PdfProcessingService {
         section.setPageEnd(totalPages);
         section = sectionRepository.save(section);
 
-        int estimatedChunks = Math.max(1, pages.stream()
+        int estimatedChunks = Math.max(1, cleanedPages.stream()
                 .filter(p -> p != null && !p.trim().isEmpty())
                 .mapToInt(p -> Math.max(1, (p.trim().split("\\s+").length + 249) / 250))
                 .sum());
 
         int chunkGlobalIndex = 1;
-        for (int idx = 0; idx < pages.size(); idx++) {
-            String pageText = pages.get(idx);
+        for (int idx = 0; idx < cleanedPages.size(); idx++) {
+            String pageText = cleanedPages.get(idx);
             if (pageText == null || pageText.trim().isEmpty()) {
                 continue;
             }
             chunkGlobalIndex = chunkAndIndexPage(resource, section, pageText, idx + 1, chunkGlobalIndex, jobId, estimatedChunks);
         }
+    }
+
+    /**
+     * Removes repeating headers/footers, page numbers, URLs, social handles,
+     * TOC dot-leaders, and PDF hyphenation artifacts before semantic chunking.
+     */
+    public static List<String> cleanExtractedPages(List<String> rawPages, String resourceTitle) {
+        if (rawPages == null || rawPages.isEmpty()) return List.of();
+
+        // 1. Detect repeating short lines across pages (running headers/footers/titles)
+        Map<String, Integer> linePageFreq = new HashMap<>();
+        if (rawPages.size() >= 3) {
+            for (String page : rawPages) {
+                if (page == null) continue;
+                Set<String> seenOnPage = new HashSet<>();
+                for (String rawLine : page.split("\\r?\\n")) {
+                    String norm = rawLine.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+                    if (norm.length() >= 3 && norm.length() <= 90 && seenOnPage.add(norm)) {
+                        linePageFreq.merge(norm, 1, Integer::sum);
+                    }
+                }
+            }
+        }
+        int repeatThreshold = Math.max(3, (int) Math.ceil(rawPages.size() * 0.35));
+        String normTitle = resourceTitle != null
+                ? resourceTitle.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)
+                : "";
+
+        List<String> cleanedPages = new ArrayList<>(rawPages.size());
+        for (String page : rawPages) {
+            if (page == null || page.isBlank()) {
+                cleanedPages.add("");
+                continue;
+            }
+            // Join PDF end-of-line hyphenations (e.g., "transac-\ntions" -> "transactions")
+            String dehyphenated = page.replaceAll("(?m)([a-zA-Z])-[\\r\\n]+([a-zA-Z])", "$1$2");
+            StringBuilder sb = new StringBuilder();
+            for (String rawLine : dehyphenated.split("\\r?\\n")) {
+                String line = rawLine.trim();
+                if (line.isEmpty()) {
+                    if (sb.length() > 0 && !sb.toString().endsWith("\n\n")) {
+                        sb.append("\n");
+                    }
+                    continue;
+                }
+                String norm = line.replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+
+                // Skip repeating headers/footers across pages
+                if (rawPages.size() >= 3 && linePageFreq.getOrDefault(norm, 0) >= repeatThreshold) {
+                    continue;
+                }
+                // Skip exact repeating document title lines
+                if (!normTitle.isEmpty() && norm.equals(normTitle)) {
+                    continue;
+                }
+                // Skip standalone page numbers & labels
+                if (norm.matches("^\\d{1,4}$")
+                        || norm.matches("^[-–—]\\s*\\d{1,4}\\s*[-–—]$")
+                        || norm.matches("^page\\s*\\d+(\\s*(of|/)\\s*\\d+)?$")
+                        || norm.matches("^\\d+\\s*/\\s*\\d+$")
+                        || norm.matches("^\\d+\\s*\\|\\s*p\\s*a\\s*g\\s*e$")) {
+                    continue;
+                }
+                // Skip Table of Contents dot-leader lines
+                if (line.matches(".*\\.{4,}\\s*\\d+$")) {
+                    continue;
+                }
+                // Strip URLs, emails, @handles, and spaced-out watermarks
+                line = line.replaceAll("(?i)https?://\\S+", " ")
+                        .replaceAll("(?i)www\\.\\S+", " ")
+                        .replaceAll("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", " ")
+                        .replaceAll("(?i)@[a-z0-9_.-]+", " ")
+                        .replaceAll("(?i)\\bw\\s+w\\s+w\\s*\\.\\s*\\S+", " ")
+                        .replaceAll("(?i)\\b(all rights reserved|copyright\\s*©.*|follow us on.*|subscribe to.*)\\b", " ")
+                        .replaceAll("\\s+", " ")
+                        .trim();
+
+                if (line.length() < 3) continue;
+                sb.append(line).append("\n");
+            }
+            cleanedPages.add(sb.toString().trim());
+        }
+        return cleanedPages;
     }
 
     private String resolveFinalTopic(String resolvedTopic, String resourceId) {
@@ -264,7 +345,7 @@ public class PdfProcessingService {
         int totalForJob = Math.max(estimatedChunks, chunkGlobalIndex + semanticChunks.size() - 1);
         for (String content : semanticChunks) {
             String trimmed = content != null ? content.trim() : "";
-            if (trimmed.isEmpty()) continue;
+            if (trimmed.isEmpty() || trimmed.split("\\s+").length < 6) continue;
 
             if (jobId != null) {
                 uploadJobService.updateProgress(jobId, "Embedding & mapping chunk " + chunkGlobalIndex + "...", chunkGlobalIndex, totalForJob);
