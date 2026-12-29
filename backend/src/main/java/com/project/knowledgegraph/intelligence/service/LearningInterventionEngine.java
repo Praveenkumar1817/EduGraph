@@ -7,6 +7,7 @@ import com.project.knowledgegraph.intelligence.domain.LearningIntervention;
 import com.project.knowledgegraph.intelligence.repository.InterventionOutcomeRepository;
 import com.project.knowledgegraph.intelligence.repository.LearningInterventionRepository;
 import com.project.knowledgegraph.common.ResourceNotFoundException;
+import com.project.knowledgegraph.learning.service.AnswerKey;
 import com.project.knowledgegraph.learning.service.CognitiveStateService;
 import com.project.knowledgegraph.learning.service.LearningService;
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -117,6 +118,7 @@ public class LearningInterventionEngine {
                 : "Selected grounded " + finalType + " aligned with current BKT/FSRS state.");
         intervention.setContentSummary(groundedAnswer);
         intervention.setCitationsJson(toJson(rag.getOrDefault("citations", List.of())));
+        intervention.setAnswerKeyJson(AnswerKey.ofQuiz(quiz).toJson());
         intervention.setBaselineMastery(baseMastery);
         intervention.setBaselineRetrievability(baseRet);
         intervention.setStatus("EXECUTED");

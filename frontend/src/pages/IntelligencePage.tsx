@@ -144,27 +144,20 @@ export default function IntelligencePage() {
   const handleSubmitSessionAssessment = async () => {
     if (!activeSession?.intervention) return;
     const questions = activeSession.assessment?.questions || [];
-    let score = 0.75;
-    if (questions.length > 0) {
-      let correct = 0;
-      questions.forEach((q: any, idx: number) => {
-        if (quizAnswers[idx] === q.correctIndex) correct++;
-      });
-      score = correct / questions.length;
-    }
+    const result = questions.length > 0
+      ? { answers: questions.map((_: any, idx: number) => quizAnswers[idx] ?? null) }
+      : { score: 0.75 };
 
     try {
       if (activeWorkflowId) {
         const res = await axios.post(`/api/intelligence/workflows/${activeWorkflowId}/assess`, {
           interventionId: activeSession.intervention.id,
-          score
+          ...result
         }, { headers });
         setLastEvaluation(res.data?.lastEvaluation || null);
         setActiveSession(res.data?.activeSession || null);
       } else {
-        const res = await axios.post(`/api/intelligence/interventions/${activeSession.intervention.id}/evaluate`, {
-          score
-        }, { headers });
+        const res = await axios.post(`/api/intelligence/interventions/${activeSession.intervention.id}/evaluate`, result, { headers });
         setLastEvaluation(res.data);
         setActiveSession(null);
       }
@@ -418,9 +411,14 @@ export default function IntelligencePage() {
                             {wf.currentState}
                           </span>
                           <span className="text-xs text-slate-400">Plan items: {items.length}</span>
+                          {items.some((it: any) => it.scheduledDay === 0) && (
+                            <span className="text-xs text-amber-400">
+                              {items.filter((it: any) => it.scheduledDay === 0).length} over capacity
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {wf.currentState === 'AWAITING_APPROVAL' && (
+                          {(wf.currentState === 'AWAITING_APPROVAL' || (wf.currentState === 'PAUSED' && !w.approved)) && (
                             <button
                               onClick={() => handleApproveWorkflow(wf.id)}
                               className="text-xs px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1"
@@ -436,14 +434,14 @@ export default function IntelligencePage() {
                               Replan
                             </button>
                           )}
-                          {wf.currentState === 'PAUSED' ? (
+                          {wf.currentState === 'PAUSED' ? w.approved && (
                             <button
                               onClick={() => handleWorkflowControl(wf.id, 'RESUME')}
                               className="text-xs px-2.5 py-1 rounded-lg bg-sky-600/20 text-sky-300 border border-sky-500/30"
                             >
                               Resume
                             </button>
-                          ) : wf.currentState !== 'COMPLETED' && wf.currentState !== 'CANCELLED' ? (
+                          ) : !['COMPLETED', 'CANCELLED', 'FAILED'].includes(wf.currentState) ? (
                             <button
                               onClick={() => handleWorkflowControl(wf.id, 'PAUSE')}
                               className="text-xs px-2 py-1 rounded-lg bg-slate-800 text-slate-300"
@@ -469,7 +467,7 @@ export default function IntelligencePage() {
                           {items.slice(0, 6).map((it: any) => (
                             <div key={it.id} className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs flex justify-between items-center">
                               <div className="min-w-0">
-                                <div className="font-semibold text-white truncate">Day {it.scheduledDay}: {it.conceptName}</div>
+                                <div className="font-semibold text-white truncate">{it.scheduledDay === 0 ? 'Over capacity' : `Day ${it.scheduledDay}`}: {it.conceptName}</div>
                                 <div className="text-[11px] text-slate-400">{it.actionType} • ~{it.estimatedMinutes}m</div>
                               </div>
                               <span className={`text-[10px] px-1.5 py-0.5 rounded ${it.status === 'COMPLETED' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>

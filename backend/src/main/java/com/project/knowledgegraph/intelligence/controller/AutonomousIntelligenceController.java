@@ -2,6 +2,7 @@ package com.project.knowledgegraph.intelligence.controller;
 
 import com.project.knowledgegraph.intelligence.repository.KnowledgeDiagnosisRepository;
 import com.project.knowledgegraph.intelligence.service.*;
+import com.project.knowledgegraph.learning.service.AssessmentSubmission;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -75,7 +76,7 @@ public class AutonomousIntelligenceController {
                 : LocalDate.now().plusDays(7);
         int dailyMin = payload.get("dailyStudyMinutes") instanceof Number n ? n.intValue() : 60;
         String priority = payload.get("priority") != null ? String.valueOf(payload.get("priority")) : "HIGH";
-        return planningEngine.createGoalAndPlan(uid, title, desc, domain, targetDate, dailyMin, priority);
+        return planningEngine.createGoalAndPlan(uid, title, desc, domain, targetDate, dailyMin, priority, targetConceptIds(payload));
     }
 
     @PostMapping("/plans/{planId}/approve")
@@ -112,7 +113,7 @@ public class AutonomousIntelligenceController {
                 : LocalDate.now().plusDays(7);
         int dailyMin = payload.get("dailyStudyMinutes") instanceof Number n ? n.intValue() : 120;
         String idemp = payload.get("idempotencyKey") != null ? String.valueOf(payload.get("idempotencyKey")) : null;
-        return workflowEngine.startGoalWorkflow(uid, title, desc, domain, targetDate, dailyMin, idemp);
+        return workflowEngine.startGoalWorkflow(uid, title, desc, domain, targetDate, dailyMin, targetConceptIds(payload), idemp);
     }
 
     @PostMapping("/workflows/{id}/approve")
@@ -128,8 +129,8 @@ public class AutonomousIntelligenceController {
             @PathVariable String id,
             @RequestBody Map<String, Object> payload) {
         String interventionId = String.valueOf(payload.get("interventionId"));
-        double score = payload.get("score") instanceof Number n ? n.doubleValue() : 0.0;
-        return workflowEngine.submitAssessmentAndAdapt(id, userResolver.resolveUserId(userId), interventionId, score);
+        return workflowEngine.submitAssessmentAndAdapt(
+                id, userResolver.resolveUserId(userId), interventionId, AssessmentSubmission.from(payload));
     }
 
     @PostMapping("/workflows/{id}/{action}")
@@ -145,8 +146,8 @@ public class AutonomousIntelligenceController {
             @RequestHeader(value = "X-User-Id", required = false) String userId,
             @RequestBody Map<String, String> payload) {
         String uid = userResolver.resolveUserId(userId);
-        if (payload.get("workflowId") != null) workflowEngine.requireOwnedWorkflow(payload.get("workflowId"), uid);
-        if (payload.get("planItemId") != null) planningEngine.requireOwnedPlanItem(payload.get("planItemId"), uid);
+        if (payload.get("workflowId") != null) workflowEngine.requireExecutableWorkflow(payload.get("workflowId"), uid);
+        if (payload.get("planItemId") != null) planningEngine.requireExecutablePlanItem(payload.get("planItemId"), uid);
         return interventionEngine.executeIntervention(
                 uid,
                 payload.get("conceptId"),
@@ -161,8 +162,8 @@ public class AutonomousIntelligenceController {
             @RequestHeader(value = "X-User-Id", required = false) String userId,
             @PathVariable String id,
             @RequestBody Map<String, Object> payload) {
-        double score = payload.get("score") instanceof Number n ? n.doubleValue() : 0.0;
-        return evaluationEngine.evaluateIntervention(id, userResolver.resolveUserId(userId), score);
+        return evaluationEngine.evaluateIntervention(
+                id, null, userResolver.resolveUserId(userId), AssessmentSubmission.from(payload));
     }
 
     @GetMapping("/interventions")
@@ -176,6 +177,17 @@ public class AutonomousIntelligenceController {
                     .toList());
             return m;
         }).toList();
+    }
+
+    /** Optional list of concept ids a goal aims at, in addition to its domain. */
+    private static List<String> targetConceptIds(Map<String, Object> payload) {
+        Object value = payload.get("targetConceptIds");
+        if (value == null) return List.of();
+        if (!(value instanceof List<?> ids) || !ids.stream().allMatch(
+                id -> id instanceof String s && !s.isBlank() && !s.contains(","))) { // stored comma-separated
+            throw new IllegalArgumentException("targetConceptIds must be a list of concept ids");
+        }
+        return ids.stream().map(id -> ((String) id).trim()).distinct().toList();
     }
 
     @GetMapping("/memory")

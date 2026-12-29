@@ -155,12 +155,12 @@ export default function LearningPage() {
 
   const handleAnswerDiagnostic = async (pickedIdx: number) => {
     if (!diagSession?.sessionId || !diagSession?.question) return;
-    const isCorrect = pickedIdx === diagSession.question.correctIndex;
     setDiagLoading(true);
     try {
       const res = await axios.post('/api/learning/diagnostic-test/answer', {
         sessionId: diagSession.sessionId,
-        isCorrect
+        stepNumber: diagSession.stepNumber,
+        selectedIndex: pickedIdx
       });
       setDiagSession(res.data);
       if (res.data?.done) {
@@ -225,9 +225,11 @@ export default function LearningPage() {
     activeQuiz.questions.forEach((q: any, idx: number) => {
       if (quizAnswers[idx] === q.correctIndex) correct++;
     });
-    const score = correct / activeQuiz.questions.length;
     try {
-      const res = await axios.post(`/api/learning/concepts/${activeQuiz.conceptId}/quiz-submit`, { score });
+      const res = await axios.post(`/api/learning/concepts/${activeQuiz.conceptId}/quiz-submit`, {
+        attemptId: activeQuiz.attemptId,
+        answers: activeQuiz.questions.map((_: any, idx: number) => quizAnswers[idx] ?? null)
+      });
       setQuizResult({ correct, total: activeQuiz.questions.length, state: res.data });
       refreshRecommendations();
     } catch (err) {
@@ -1084,7 +1086,7 @@ export default function LearningPage() {
                       Verdict: <span className="text-sky-300">{explainResult.verification.verdict}</span>
                     </span>
                     <span className="text-emerald-400 font-semibold">
-                      Score: {Math.round((explainResult.verification.comprehensionScore || 0) * 100)}% • Coverage: {explainResult.verification.semanticCoveragePct ?? 0}% • NLI: {explainResult.verification.nliAccuracyPct ?? 0}% • Mastery: {explainResult.updatedState?.masteryPct}%
+                      Score: {Math.round((explainResult.verification.comprehensionScore || 0) * 100)}% • Coverage: {explainResult.verification.semanticCoveragePct ?? 0}% • NLI: {explainResult.verification.nliAccuracyPct ?? 0}% • Mastery: {explainResult.updatedState ? `${explainResult.updatedState.masteryPct}%` : 'not updated'}
                     </span>
                   </div>
                   {explainResult.verification.coveredPoints?.length > 0 && (

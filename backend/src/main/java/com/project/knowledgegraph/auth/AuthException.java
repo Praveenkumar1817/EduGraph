@@ -2,7 +2,8 @@ package com.project.knowledgegraph.auth;
 
 import org.springframework.http.HttpStatus;
 
-class AuthException extends RuntimeException {
+/** The caller is not authenticated, not allowed, or identified itself in an invalid way. */
+public class AuthException extends RuntimeException {
     private final HttpStatus status;
 
     AuthException(HttpStatus status, String message) {
@@ -10,7 +11,7 @@ class AuthException extends RuntimeException {
         this.status = status;
     }
 
-    HttpStatus status() {
+    public HttpStatus status() {
         return status;
     }
 }

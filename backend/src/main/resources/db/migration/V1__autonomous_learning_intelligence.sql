@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS learning_interventions (
     strategy_reason TEXT,
     content_summary TEXT,
     citations_json TEXT,
+    answer_key_json TEXT,
     baseline_mastery DOUBLE PRECISION NOT NULL DEFAULT 0.20,
     baseline_retrievability DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     status VARCHAR(24) NOT NULL DEFAULT 'EXECUTED',
@@ -119,6 +120,17 @@ CREATE TABLE IF NOT EXISTS intervention_outcomes (
     evaluated_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_outcomes_user ON intervention_outcomes(user_id, evaluated_at);
+
+CREATE TABLE IF NOT EXISTS assessment_attempts (
+    id VARCHAR(64) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    concept_id VARCHAR(64) NOT NULL,
+    answer_key_json TEXT,
+    score DOUBLE PRECISION,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    graded_at TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX IF NOT EXISTS idx_attempts_user ON assessment_attempts(user_id, concept_id);
 
 CREATE TABLE IF NOT EXISTS knowledge_diagnoses (
     id VARCHAR(64) PRIMARY KEY,

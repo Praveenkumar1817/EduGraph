@@ -575,7 +575,12 @@ public class LearningService {
         return out;
     }
 
-    public void recordBehavior(String actionType, String targetId, String targetName, String queryText) {
+    /** Telemetry that does not touch anyone's mastery. */
+    private void recordBehavior(String actionType, String targetId, String targetName, String queryText) {
+        recordBehavior(GraphMetricsService.DEFAULT_USER_ID, actionType, targetId, targetName, queryText);
+    }
+
+    public void recordBehavior(String userId, String actionType, String targetId, String targetName, String queryText) {
         if (actionType == null || actionType.isBlank()) return;
         String now = Instant.now().toString();
         neo4jClient.query("""
@@ -600,11 +605,16 @@ public class LearningService {
                     || "MARK_NEEDS_REVIEW".equals(actionType)
                     || "RESOURCE_COMPLETED".equals(actionType)) {
                 cognitiveStateService.updateFromObservation(
-                        GraphMetricsService.DEFAULT_USER_ID,
+                        userId,
                         targetId,
                         actionType,
                         null
                 );
+            } else if ("RESET_MASTERY".equals(actionType) && !GraphMetricsService.DEFAULT_USER_ID.equals(userId)) {
+                // Concept.masteryStatus mirrors the default user, so anyone else resets only their own state
+                neo4jClient.query("MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(:Concept {id: $id}) DETACH DELETE s")
+                        .bind(userId).to("uid")
+                        .bind(targetId).to("id").run();
             } else if ("RESET_MASTERY".equals(actionType)) {
                 neo4jClient.query("MATCH (c:Concept {id: $id}) REMOVE c.masteryStatus")
                         .bind(targetId).to("id").run();

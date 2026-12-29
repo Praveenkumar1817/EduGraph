@@ -1,6 +1,9 @@
 package com.project.knowledgegraph.governance.service;
 
+import com.project.knowledgegraph.auth.CurrentUser;
+import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.governance.dto.ExamAuditReportDto;
+import com.project.knowledgegraph.learning.service.GraphMetricsService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -25,6 +28,9 @@ import java.util.regex.Pattern;
 @Service
 public class ExamGovernanceService {
 
+    /** Courses created before ownership was recorded belong to the demo user, the only one who could create them. */
+    private static final String LEGACY_OWNER = GraphMetricsService.DEFAULT_USER_ID;
+
     private final Neo4jClient neo4jClient;
     private final AiServiceClient aiServiceClient;
 
@@ -33,10 +39,25 @@ public class ExamGovernanceService {
         this.aiServiceClient = aiServiceClient;
     }
 
-    public List<Map<String, Object>> listCourses() {
+    /** 404 for an unknown course, 403 for another faculty member's. */
+    private void requireOwnedCourse(String courseId, String facultyId) {
+        Map<String, Object> course = neo4jClient.query("""
+                MATCH (c:ObeCourse {id: $courseId})
+                RETURN coalesce(c.ownerId, $defaultOwner) AS ownerId
+                """)
+                .bind(courseId).to("courseId")
+                .bind(LEGACY_OWNER).to("defaultOwner")
+                .fetch()
+                .one()
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        CurrentUser.requireOwner(String.valueOf(course.get("ownerId")), facultyId);
+    }
+
+    public List<Map<String, Object>> listCourses(String facultyId) {
         return new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (c:ObeCourse)
+                        WHERE coalesce(c.ownerId, $defaultOwner) = $facultyId
                         OPTIONAL MATCH (c)-[:HAS_UNIT]->(u:ObeUnit)
                         OPTIONAL MATCH (m:ObeMaterial {courseId: c.id})
                         WITH c, collect(DISTINCT u) AS units, count(DISTINCT m) AS materialCount
@@ -44,16 +65,20 @@ public class ExamGovernanceService {
                                c.name AS name,
                                c.code AS code,
                                c.createdAt AS createdAt,
+                               coalesce(c.ownerId, $defaultOwner) AS ownerId,
                                size(units) AS unitCount,
                                materialCount
                         ORDER BY c.createdAt DESC
                         """)
+                        .bind(facultyId).to("facultyId")
+                        .bind(LEGACY_OWNER).to("defaultOwner")
                         .fetch()
                         .all()
         );
     }
 
     public Map<String, Object> createCourseFromSyllabus(
+            String facultyId,
             String courseName,
             String courseCode,
             String syllabusText,
@@ -82,10 +107,12 @@ public class ExamGovernanceService {
                     id: $id,
                     name: $name,
                     code: $code,
+                    ownerId: $ownerId,
                     createdAt: $ts
                 })
                 """)
                 .bind(courseId).to("id")
+                .bind(facultyId).to("ownerId")
                 .bind(courseName != null && !courseName.isBlank() ? courseName.trim() : "Untitled Course").to("name")
                 .bind(courseCode != null ? courseCode.trim() : "CS-OBE").to("code")
                 .bind(now).to("ts")
@@ -121,10 +148,11 @@ public class ExamGovernanceService {
                     .run();
         }
 
-        return getCourseDetails(courseId);
+        return courseDetails(courseId);
     }
 
-    public Map<String, Object> uploadCourseMaterial(String courseId, String sectionLabel, MultipartFile file) throws IOException {
+    public Map<String, Object> uploadCourseMaterial(String courseId, String facultyId, String sectionLabel, MultipartFile file) throws IOException {
+        requireOwnedCourse(courseId, facultyId);
         if (file == null || file.isEmpty()) {
             throw new IOException("Material file is required.");
         }
@@ -184,14 +212,21 @@ public class ExamGovernanceService {
                     .run();
         }
 
-        return getCourseDetails(courseId);
+        return courseDetails(courseId);
     }
 
-    public Map<String, Object> getCourseDetails(String courseId) {
+    public Map<String, Object> getCourseDetails(String courseId, String facultyId) {
+        requireOwnedCourse(courseId, facultyId);
+        return courseDetails(courseId);
+    }
+
+    private Map<String, Object> courseDetails(String courseId) {
         Map<String, Object> course = neo4jClient.query("""
                 MATCH (c:ObeCourse {id: $courseId})
-                RETURN c.id AS id, c.name AS name, c.code AS code, c.createdAt AS createdAt
+                RETURN c.id AS id, c.name AS name, c.code AS code, c.createdAt AS createdAt,
+                       coalesce(c.ownerId, $defaultOwner) AS ownerId
                 """)
+                .bind(LEGACY_OWNER).to("defaultOwner")
                 .bind(courseId).to("courseId")
                 .fetch()
                 .one()
@@ -285,7 +320,8 @@ public class ExamGovernanceService {
         return result;
     }
 
-    public ExamAuditReportDto auditQuestionPaper(String courseId, String examText, MultipartFile examFile, Integer minHotPct) throws IOException {
+    public ExamAuditReportDto auditQuestionPaper(String courseId, String facultyId, String examText, MultipartFile examFile, Integer minHotPct) throws IOException {
+        requireOwnedCourse(courseId, facultyId);
         int targetHotPct = (minHotPct != null && minHotPct >= 0 && minHotPct <= 100) ? minHotPct : 40;
         String rawExam = examText != null ? examText.trim() : "";
         String fileName = "Draft_Exam";
@@ -438,7 +474,8 @@ public class ExamGovernanceService {
         return new ExamAuditReportDto(summary, auditedQuestions);
     }
 
-    public void deleteCourse(String courseId) {
+    public void deleteCourse(String courseId, String facultyId) {
+        requireOwnedCourse(courseId, facultyId);
         neo4jClient.query("""
                 MATCH (c:ObeCourse {id: $courseId})
                 OPTIONAL MATCH (c)-[:HAS_UNIT]->(u:ObeUnit)
@@ -449,7 +486,8 @@ public class ExamGovernanceService {
                 .run();
     }
 
-    public Map<String, Object> deleteCourseMaterial(String courseId, String fileName, String sectionLabel) {
+    public Map<String, Object> deleteCourseMaterial(String courseId, String facultyId, String fileName, String sectionLabel) {
+        requireOwnedCourse(courseId, facultyId);
         neo4jClient.query("""
                 MATCH (m:ObeMaterial {courseId: $courseId, fileName: $fileName})
                 WHERE $section IS NULL OR $section = '' OR m.sectionLabel = $section
@@ -459,7 +497,7 @@ public class ExamGovernanceService {
                 .bind(fileName).to("fileName")
                 .bind(sectionLabel == null ? "" : sectionLabel).to("section")
                 .run();
-        return getCourseDetails(courseId);
+        return courseDetails(courseId);
     }
 
     private List<String> extractPages(MultipartFile file) throws IOException {

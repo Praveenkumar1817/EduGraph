@@ -78,9 +78,9 @@ class DbmsExamWorkflowE2EIT {
         assertEquals("UP", health.path("postgresql").asText());
         assertEquals("UP", health.path("neo4j").asText());
         sql = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:postgresql://localhost:5433/" + env("POSTGRES_DB", "knowledge_graph"),
+                env("POSTGRES_URL", "jdbc:postgresql://localhost:5433/" + env("POSTGRES_DB", "knowledge_graph")),
                 env("POSTGRES_USER", "postgres"), env("POSTGRES_PASSWORD", "postgres")));
-        neo4j = GraphDatabase.driver("bolt://localhost:7687",
+        neo4j = GraphDatabase.driver(env("NEO4J_URI", "bolt://localhost:7687"),
                 AuthTokens.basic(env("NEO4J_USERNAME", "neo4j"), env("NEO4J_PASSWORD", "password")));
         conceptIdsBefore = new HashSet<>(strings("MATCH (c:Concept) RETURN c.id AS v", Map.of()));
         masteryFlagsBefore = masteryFlags();
@@ -107,7 +107,7 @@ class DbmsExamWorkflowE2EIT {
                 DELETE b
                 """, Map.of("since", startedAt.toString(), "names", names));
         for (String table : List.of("intervention_outcomes", "learning_interventions", "knowledge_diagnoses",
-                "student_learning_memory", "learning_decisions", "learning_plans", "learning_goals")) {
+                "student_learning_memory", "assessment_attempts", "learning_decisions", "learning_plans", "learning_goals")) {
             if (table.equals("learning_plans")) {
                 sql.update("DELETE FROM learning_plan_items WHERE plan_id IN (SELECT id FROM learning_plans WHERE user_id IN (?, ?))", USER, OTHER);
                 sql.update("DELETE FROM workflow_step_executions WHERE workflow_id IN (SELECT id FROM learning_workflows WHERE user_id IN (?, ?))", USER, OTHER);
@@ -174,15 +174,28 @@ class DbmsExamWorkflowE2EIT {
         List<Map<String, Object>> diagnoses = sql.queryForList("SELECT * FROM knowledge_diagnoses WHERE user_id = ?", USER);
         assertFalse(diagnoses.isEmpty());
         diagnoses.forEach(d -> assertFalse(String.valueOf(d.get("diagnosis_message")).isBlank()));
+        List<String> goalScope = strings("""
+                MATCH (c:Concept)-[:PREREQUISITE_OF*0..6]->(t:Concept)
+                WHERE toLower(t.domain) CONTAINS 'dbms' RETURN DISTINCT c.id AS v
+                """, Map.of());
+        diagnoses.forEach(d -> assertTrue(goalScope.contains(String.valueOf(d.get("concept_id"))), "off-topic diagnosis: " + d));
 
         Map<String, Object> plan = sql.queryForMap("SELECT * FROM learning_plans WHERE id = ?", firstPlanId);
         assertEquals(1, plan.get("version"));
         assertEquals("DRAFT", plan.get("status"));
         List<Map<String, Object>> items = planItems(firstPlanId);
         assertFalse(items.isEmpty());
-        assertTrue(items.stream().allMatch(i -> (int) i.get("scheduled_day") >= 1 && (int) i.get("scheduled_day") <= 7));
+        assertEquals(1, items.get(0).get("scheduled_day"), "day 1 is never left empty");
+        Map<Integer, Integer> minutesPerDay = new TreeMap<>();
+        for (Map<String, Object> i : items) {
+            int day = (int) i.get("scheduled_day");
+            assertEquals(day == 0, "UNSCHEDULED".equals(i.get("status")), "only over-capacity items have no day: " + i);
+            if (day != 0) minutesPerDay.merge(day, (int) i.get("estimated_minutes"), Integer::sum);
+        }
+        minutesPerDay.forEach((day, minutes) -> assertTrue(day >= 1 && day <= 7 && minutes <= 30, "day " + day + ": " + minutes + " min"));
 
-        List<String> order = items.stream().map(i -> String.valueOf(i.get("concept_id"))).toList();
+        // A long concept appears once per part; its parts are consecutive.
+        List<String> order = items.stream().map(i -> String.valueOf(i.get("concept_id"))).distinct().toList();
         for (Record edge : cypher("MATCH (a:Concept)-[:PREREQUISITE_OF]->(b:Concept) WHERE a.id IN $ids AND b.id IN $ids RETURN a.id AS a, b.id AS b",
                 Map.of("ids", order))) {
             assertTrue(order.indexOf(edge.get("a").asString()) < order.indexOf(edge.get("b").asString()),
@@ -200,6 +213,12 @@ class DbmsExamWorkflowE2EIT {
     @Test
     @Order(4)
     void approvalStartsAGroundedIntervention() {
+        String wf = "/api/intelligence/workflows/" + workflowId;
+        assertEquals(409, post(wf + "/resume", USER, Map.of()).status(), "not approved yet");
+        assertEquals(200, post(wf + "/pause", USER, Map.of()).status());
+        assertEquals(409, post(wf + "/resume", USER, Map.of()).status(), "pausing is no way around the approval");
+        assertEquals("PAUSED", state());
+
         Response res = post("/api/intelligence/workflows/" + workflowId + "/approve", USER, Map.of());
         assertEquals(200, res.status(), res.body().toString());
         assertEquals("AWAITING_ASSESSMENT", state());
@@ -240,6 +259,14 @@ class DbmsExamWorkflowE2EIT {
     @Test
     @Order(6)
     void failedAssessmentReplansAndSwitchesStrategy() {
+        String assess = "/api/intelligence/workflows/" + workflowId + "/assess";
+        for (Map<String, Object> bad : List.<Map<String, Object>>of(
+                Map.of("score", 1.5), Map.of("score", -0.1), Map.of("score", 6, "maxScore", 5), Map.of(),
+                Map.of("answers", List.of(0, 1, 4)), Map.of("answers", List.of(0)))) {
+            Map<String, Object> body = new HashMap<>(bad);
+            body.put("interventionId", failedInterventionId);
+            assertEquals(400, post(assess, USER, body).status(), bad.toString());
+        }
         Response res = post("/api/intelligence/workflows/" + workflowId + "/assess", USER,
                 Map.of("interventionId", failedInterventionId, "score", 0.0));
         assertEquals(200, res.status(), res.body().toString());
@@ -265,6 +292,12 @@ class DbmsExamWorkflowE2EIT {
         assertEquals(1, state.get("lapses").asInt());
         assertEquals(0.45, state.get("stability").asDouble(), 1e-3);
         assertEquals("STRUGGLE_PATTERN", memory("TARGETED_EXPLANATION").get("memory_type"));
+
+        Map<String, Object> duplicate = Map.of("interventionId", failedInterventionId, "score", 1.0);
+        assertEquals(409, post("/api/intelligence/workflows/" + workflowId + "/assess", USER, duplicate).status());
+        assertEquals(409, post("/api/intelligence/interventions/" + failedInterventionId + "/evaluate", USER, duplicate).status());
+        assertEquals(state.asMap(), cognitiveState().asMap(), "a duplicate leaves BKT/FSRS alone");
+        assertEquals("AWAITING_ASSESSMENT", state());
     }
 
     @Test
@@ -290,8 +323,8 @@ class DbmsExamWorkflowE2EIT {
         assertEquals("EFFECTIVE_STRATEGY", memory.get("memory_type"));
         assertEquals(1, memory.get("evidence_count"));
 
-        assertEquals("COMPLETED", sql.queryForObject(
-                "SELECT status FROM learning_plan_items WHERE plan_id = ? AND concept_id = ?", String.class, planId, conceptId));
+        assertEquals(List.of("COMPLETED"), sql.queryForList(
+                "SELECT DISTINCT status FROM learning_plan_items WHERE plan_id = ? AND concept_id = ?", String.class, planId, conceptId));
         assertTrue(sql.queryForObject("SELECT progress_pct FROM learning_goals WHERE user_id = ?", Integer.class, USER) > 0);
         assertNotEquals(conceptId, res.body().path("activeSession").path("intervention").path("conceptId").asText(), "advances");
         assertEquals("AWAITING_ASSESSMENT", state());
@@ -320,6 +353,30 @@ class DbmsExamWorkflowE2EIT {
         assertEquals(200, path.status());
         assertEquals(200, recommendations.status());
         assertTrue(recommendations.body().path("recommendations").size() > 0);
+    }
+
+    @Test
+    @Order(10)
+    void parallelMicroQuizSubmissionsAreGradedOnce() {
+        String quizUrl = "/api/learning/concepts/" + conceptId;
+        JsonNode quiz = post(quizUrl + "/micro-quiz", USER, Map.of()).body();
+        List<Integer> answers = new ArrayList<>();
+        quiz.path("questions").forEach(q -> answers.add(q.path("correctIndex").asInt()));
+        assertEquals(3, answers.size());
+        Map<String, Object> submission = Map.of("attemptId", quiz.path("attemptId").asText(), "answers", answers);
+        double before = cognitiveState().get("pMastery").asDouble();
+
+        assertEquals(400, post(quizUrl + "/quiz-submit", USER, Map.of("attemptId", submission.get("attemptId"), "answers", List.of(0, 1, 9))).status());
+        assertEquals(403, post(quizUrl + "/quiz-submit", OTHER, submission).status());
+        List<Integer> statuses = IntStream.range(0, 6)
+                .mapToObj(i -> CompletableFuture.supplyAsync(() -> post(quizUrl + "/quiz-submit", USER, submission).status()))
+                .toList().stream().map(CompletableFuture::join).sorted().toList();
+
+        assertEquals(List.of(200, 409, 409, 409, 409, 409), statuses);
+        assertEquals(CognitiveStateService.applyBktUpdate(before, true), cognitiveState().get("pMastery").asDouble(), 1e-4);
+        assertEquals(403, get("/api/learning/diagnose?userId=" + OTHER, USER).status());
+        cypher("MATCH (b:BehaviorEvent {actionType: 'QUIZ_PASS', targetId: $cid}) WHERE b.timestamp >= $since DELETE b",
+                Map.of("cid", conceptId, "since", startedAt.toString()));
     }
 
     // --- helpers

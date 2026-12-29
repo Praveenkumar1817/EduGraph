@@ -1,6 +1,9 @@
 package com.project.knowledgegraph.learning.controller;
 
+import com.project.knowledgegraph.auth.CurrentUser;
 import com.project.knowledgegraph.learning.dto.ConceptStateDto;
+import com.project.knowledgegraph.learning.service.AssessmentAttemptService;
+import com.project.knowledgegraph.learning.service.AssessmentSubmission;
 import com.project.knowledgegraph.learning.service.DiagnosticAssessmentService;
 import com.project.knowledgegraph.learning.service.GapDiagnosisService;
 import com.project.knowledgegraph.learning.service.LearningService;
@@ -20,16 +23,22 @@ public class LearningController {
     private final GapDiagnosisService gapDiagnosisService;
     private final WhatIfSimulatorService simulatorService;
     private final DiagnosticAssessmentService diagnosticService;
+    private final AssessmentAttemptService attemptService;
+    private final CurrentUser currentUser;
 
     public LearningController(
             LearningService learningService,
             GapDiagnosisService gapDiagnosisService,
             WhatIfSimulatorService simulatorService,
-            DiagnosticAssessmentService diagnosticService) {
+            DiagnosticAssessmentService diagnosticService,
+            AssessmentAttemptService attemptService,
+            CurrentUser currentUser) {
         this.learningService = learningService;
         this.gapDiagnosisService = gapDiagnosisService;
         this.simulatorService = simulatorService;
         this.diagnosticService = diagnosticService;
+        this.attemptService = attemptService;
+        this.currentUser = currentUser;
     }
 
     @GetMapping("/path/{targetConceptId}")
@@ -38,7 +47,7 @@ public class LearningController {
             @RequestParam(value = "userId", required = false) String userId,
             @RequestParam(value = "pruneMastered", defaultValue = "true") boolean pruneMastered,
             @RequestParam(value = "maxMinutes", required = false) Integer maxMinutes) {
-        return learningService.getLearningPath(targetConceptId, userId, pruneMastered, maxMinutes);
+        return learningService.getLearningPath(targetConceptId, currentUser.id(userId), pruneMastered, maxMinutes);
     }
 
     @GetMapping("/recommendations")
@@ -67,6 +76,7 @@ public class LearningController {
     @PostMapping("/behavior")
     public ResponseEntity<Void> recordBehavior(@RequestBody Map<String, String> payload) {
         learningService.recordBehavior(
+                currentUser.id(payload.get("userId")),
                 payload.get("actionType"),
                 payload.get("targetId"),
                 payload.get("targetName"),
@@ -78,31 +88,31 @@ public class LearningController {
     @GetMapping("/behavior-recommendations")
     public Map<String, Object> getBehaviorRecommendations(
             @RequestParam(value = "userId", required = false) String userId) {
-        return learningService.getBehaviorRecommendations(userId);
+        return learningService.getBehaviorRecommendations(currentUser.id(userId));
     }
 
     @GetMapping("/recommender-metrics")
     public Map<String, Object> getRecommenderMetrics(
             @RequestParam(value = "userId", required = false) String userId) {
-        return learningService.getRecommenderMetrics(userId);
+        return learningService.getRecommenderMetrics(currentUser.id(userId));
     }
 
     @GetMapping("/diagnose/{conceptId}")
     public Map<String, Object> diagnoseConcept(
             @PathVariable String conceptId,
             @RequestParam(value = "userId", required = false) String userId) {
-        return gapDiagnosisService.diagnoseConcept(conceptId, userId);
+        return gapDiagnosisService.diagnoseConcept(conceptId, currentUser.id(userId));
     }
 
     @GetMapping("/diagnose")
     public List<Map<String, Object>> diagnoseTopGaps(
             @RequestParam(value = "userId", required = false) String userId) {
-        return gapDiagnosisService.diagnoseTopGaps(userId);
+        return gapDiagnosisService.diagnoseTopGaps(currentUser.id(userId));
     }
 
     @PostMapping("/simulate")
     public Map<String, Object> simulateLearning(@RequestBody Map<String, Object> payload) {
-        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        String userId = userId(payload);
         String strategy = payload.get("strategy") != null ? String.valueOf(payload.get("strategy")) : "ROOT_CAUSE_FIRST";
         int dailyMinutes = payload.get("dailyMinutes") instanceof Number n ? n.intValue() : 45;
         int horizonDays = payload.get("horizonDays") instanceof Number n ? n.intValue() : 14;
@@ -112,23 +122,23 @@ public class LearningController {
 
     @PostMapping("/concepts/{id}/micro-quiz")
     public ResponseEntity<Map<String, Object>> generateMicroQuiz(@PathVariable("id") String conceptId) {
-        return ResponseEntity.ok(learningService.generateConceptMicroQuiz(conceptId));
+        return ResponseEntity.ok(attemptService.startMicroQuiz(conceptId, currentUser.id()));
     }
 
     @PostMapping("/concepts/{id}/quiz-submit")
     public ResponseEntity<ConceptStateDto> submitMicroQuiz(
             @PathVariable("id") String conceptId,
             @RequestBody Map<String, Object> payload) {
-        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
-        double score = payload.get("score") instanceof Number n ? n.doubleValue() : 0.0;
-        return ResponseEntity.ok(learningService.submitConceptQuiz(conceptId, userId, score));
+        String userId = userId(payload);
+        String attemptId = payload.get("attemptId") != null ? String.valueOf(payload.get("attemptId")) : null;
+        return ResponseEntity.ok(attemptService.submitMicroQuiz(attemptId, conceptId, userId, AssessmentSubmission.from(payload)));
     }
 
     @PostMapping("/concepts/{id}/verify-explanation")
     public ResponseEntity<Map<String, Object>> verifyExplanation(
             @PathVariable("id") String conceptId,
             @RequestBody Map<String, Object> payload) {
-        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        String userId = userId(payload);
         String explanation = payload.get("explanation") != null ? String.valueOf(payload.get("explanation")) : "";
         if (explanation.trim().length() < 3) {
             return ResponseEntity.badRequest().body(Map.of("error", "Please enter at least a short sentence."));
@@ -138,7 +148,7 @@ public class LearningController {
 
     @PostMapping("/diagnostic-test/start")
     public Map<String, Object> startDiagnosticTest(@RequestBody(required = false) Map<String, Object> payload) {
-        String userId = payload != null && payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        String userId = payload != null ? userId(payload) : currentUser.id();
         String domain = payload != null && payload.get("domain") != null ? String.valueOf(payload.get("domain")) : "ALL";
         return diagnosticService.startDiagnostic(userId, domain);
     }
@@ -146,8 +156,23 @@ public class LearningController {
     @PostMapping("/diagnostic-test/answer")
     public Map<String, Object> submitDiagnosticAnswer(@RequestBody Map<String, Object> payload) {
         String sessionId = String.valueOf(payload.get("sessionId"));
-        boolean isCorrect = Boolean.TRUE.equals(payload.get("isCorrect"));
-        return diagnosticService.submitDiagnosticAnswer(sessionId, isCorrect);
+        if (!(payload.get("stepNumber") instanceof Integer stepNumber)) {
+            throw new IllegalArgumentException("stepNumber of the answered question is required");
+        }
+        Object selected = payload.get("selectedIndex");
+        if (selected != null) {
+            return diagnosticService.submitDiagnosticAnswer(
+                    sessionId, userId(payload), stepNumber, AssessmentSubmission.optionIndex(selected, "selectedIndex"));
+        }
+        if (payload.get("isCorrect") instanceof Boolean isCorrect) {
+            return diagnosticService.submitDiagnosticAnswer(sessionId, userId(payload), stepNumber, isCorrect);
+        }
+        throw new IllegalArgumentException("Either selectedIndex or isCorrect is required");
+    }
+
+    private String userId(Map<String, Object> payload) {
+        Object requested = payload.get("userId");
+        return currentUser.id(requested == null ? null : String.valueOf(requested));
     }
 
     @GetMapping("/flashcards")

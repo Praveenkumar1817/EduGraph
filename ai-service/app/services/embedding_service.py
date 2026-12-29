@@ -2,13 +2,14 @@ import json
 import logging
 import math
 import re
-import urllib.request
-from typing import List
+from typing import Dict, List, Optional, Tuple
 
 from keybert import KeyBERT
 from sentence_transformers import SentenceTransformer, CrossEncoder
 
-from app.config import EMBEDDING_MODEL, EMBEDDING_DIMENSION, OLLAMA_URL, OLLAMA_MODEL
+from app.config import EMBEDDING_MODEL, EMBEDDING_DIMENSION
+from app.services.citations import remove_invalid_citations, split_claims, split_sentences
+from app.services.ollama_client import ollama_client
 
 logger = logging.getLogger(__name__)
 
@@ -166,15 +167,11 @@ class EmbeddingService:
                 "Ignore table/column names, sample person/city names, and numbers.\n\n"
                 f"Text:\n{text[:1500]}"
             )
-            payload = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False}).encode("utf-8")
-            req = urllib.request.Request(OLLAMA_URL, data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=4) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                raw = data.get("response", "")
-                match = re.search(r"\[.*?\]", raw, re.DOTALL)
-                if match:
-                    items = json.loads(match.group(0))
-                    return [str(x).strip().title() for x in items if str(x).strip()][:top_n]
+            raw = ollama_client.generate(prompt, timeout=4)
+            match = re.search(r"\[.*?\]", raw, re.DOTALL)
+            if match:
+                items = json.loads(match.group(0))
+                return [str(x).strip().title() for x in items if str(x).strip()][:top_n]
         except Exception:
             pass
         return []
@@ -215,12 +212,12 @@ class EmbeddingService:
             logger.info("Lazy-loading local NLI model: cross-encoder/nli-deberta-v3-xsmall")
             self.nli_model = CrossEncoder("cross-encoder/nli-deberta-v3-xsmall")
 
-    def _batch_nli(self, pairs: List[tuple]) -> List[dict]:
-        """Run NLI classification on a batch of (premise, hypothesis) pairs."""
+    def _batch_nli(self, pairs: List[tuple], max_chars: Optional[int] = 512) -> List[dict]:
+        """Run NLI classification on a batch of (premise, hypothesis) pairs, each cut to max_chars."""
         if not pairs:
             return []
         self._ensure_nli_model()
-        trimmed = [(a[:512], b[:512]) for a, b in pairs]
+        trimmed = [(a[:max_chars], b[:max_chars]) for a, b in pairs]
         raw_batch = self.nli_model.predict(trimmed)
         labels = ["CONTRADICTION", "ENTAILMENT", "NEUTRAL"]
         results = []
@@ -334,11 +331,46 @@ class EmbeddingService:
         tokens = re.findall(r"[a-z0-9]+", text.lower())
         return [t for t in tokens if t not in self._QUERY_STOPWORDS and (len(t) > 1 or t.isdigit())]
 
+    # How much of each passage Ollama is shown, and so how much its answer is verified against.
+    _SOURCE_CHARS = 900
+
+    def _verify_answer(self, answer: str, sources: Dict[int, str]) -> Tuple[bool, float]:
+        """Check every sentence against the sources it cites, or against all of them if it cites none.
+
+        A sentence is judged by the source text that supports it best. The answer passes only if all
+        its sentences do, and its score is that of the weakest one.
+        """
+        claims = split_claims(answer, sources)
+        if not claims or not sources:
+            return False, 0.0
+
+        best = [{"ENTAILMENT": 0.0, "CONTRADICTION": 0.0}] * len(claims)
+
+        def passes(scores: dict) -> bool:
+            return scores["CONTRADICTION"] < 0.35 and scores["ENTAILMENT"] >= 0.30
+
+        # The model often misses a fact, even a verbatim one, among the other sentences of a passage.
+        # So try the sentences of a source first, and the whole of it, which is slower, for claims
+        # that no single sentence supports.
+        for premises_of in (split_sentences, lambda source: [source]):
+            premises = {i: premises_of(source) for i, source in sources.items()}
+            pairs = [
+                (n, premise, claim)
+                for n, (claim, cited) in enumerate(claims) if not passes(best[n])
+                for i in (cited or sources)
+                for premise in premises[i]
+            ]
+            results = self._batch_nli([(premise, claim) for _, premise, claim in pairs], max_chars=None)
+            for (n, _, _), result in zip(pairs, results):
+                best[n] = max(best[n], result["scores"], key=lambda s: s["ENTAILMENT"])
+
+        return all(map(passes, best)), round(min(s["ENTAILMENT"] for s in best), 3)
+
     def _synthesize_with_ollama(self, query: str, numbered_passages: List[dict]) -> str:
         """Ask local Ollama for a strictly grounded cited answer; return empty string if unavailable."""
         try:
             context_blocks = "\n\n".join(
-                f"[{p['index']}] ({p['resourceTitle']}, Page {p['pageNumber']}):\n{p['content'][:900]}"
+                f"[{p['index']}] ({p['resourceTitle']}, Page {p['pageNumber']}):\n{p['content'][:self._SOURCE_CHARS]}"
                 for p in numbered_passages
             )
             prompt = (
@@ -350,13 +382,7 @@ class EmbeddingService:
                 f"Sources:\n{context_blocks}\n\n"
                 "Grounded Answer (2-5 concise sentences):"
             )
-            payload = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False}).encode("utf-8")
-            req = urllib.request.Request(OLLAMA_URL, data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                ans = (data.get("response") or "").strip()
-                if ans:
-                    return ans
+            return ollama_client.generate(prompt, timeout=8)
         except Exception:
             pass
         return ""
@@ -484,16 +510,20 @@ class EmbeddingService:
                     "mode": "ollama-abstained",
                     "citations": []
                 }
-            # Verify Ollama answer against top retrieved passages with NLI to prevent hallucinations
+            # Verify the Ollama answer against the passages it was given, to prevent hallucinations
+            sources = {
+                p["index"]: p["content"][:self._SOURCE_CHARS]
+                for p in numbered_for_llm if (p["content"] or "").strip()
+            }
+            llm_answer, invalid = remove_invalid_citations(llm_answer, sources)
+            if invalid:
+                logger.warning("Removed citations of sources that do not exist: %s", invalid)
             try:
-                premise = " ".join(p.get("content", "")[:350] for p in passages[:2])
-                nli_res = self._batch_nli([(premise, llm_answer)])[0]
-                entail = nli_res["scores"]["ENTAILMENT"]
-                contra = nli_res["scores"]["CONTRADICTION"]
-                if contra < 0.35 and entail >= 0.30:
+                verified, score = self._verify_answer(llm_answer, sources)
+                if verified:
                     direct_answer = llm_answer
                     nli_verified = True
-                    nli_score = round(entail, 3)
+                    nli_score = score
                     final_mode = "ollama-nli-verified"
             except Exception:
                 direct_answer = llm_answer
@@ -508,6 +538,19 @@ class EmbeddingService:
                     nli_verified = nli_res["scores"]["CONTRADICTION"] < 0.30
             except Exception:
                 pass
+
+        if final_mode != "extractive-grounded":
+            # Every source the answer cites must be listed, not only those of the key points
+            for i in sorted({i for _, cited in split_claims(direct_answer, sources) for i in cited}):
+                if i not in used_indices:
+                    p = passages[i - 1]
+                    citations.append({
+                        "index": i,
+                        "chunkId": p.get("chunkId"),
+                        "resourceId": p.get("resourceId"),
+                        "resourceTitle": p.get("resourceTitle", "Resource"),
+                        "pageNumber": p.get("pageNumber", 1),
+                    })
 
         return {
             "answer": direct_answer,

@@ -1,8 +1,10 @@
 package com.project.knowledgegraph.intelligence.service;
 
+import com.project.knowledgegraph.common.ConflictException;
 import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.intelligence.domain.*;
 import com.project.knowledgegraph.intelligence.repository.*;
+import com.project.knowledgegraph.learning.service.AssessmentSubmission;
 import com.project.knowledgegraph.learning.service.GapDiagnosisService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +19,11 @@ import java.util.*;
  */
 @Service
 public class LearningWorkflowEngine {
+
+    /** The audit step that proves the student approved the plan. Unlike the state, it survives pausing and replanning. */
+    static final String APPROVAL_STEP = "HUMAN_APPROVAL_CHECKPOINT";
+
+    private static final Set<String> FINAL_STATES = Set.of("COMPLETED", "CANCELLED", "FAILED");
 
     private final LearningWorkflowRepository workflowRepo;
     private final WorkflowStepExecutionRepository stepRepo;
@@ -54,6 +61,7 @@ public class LearningWorkflowEngine {
             String targetDomain,
             LocalDate targetDate,
             int dailyStudyMinutes,
+            List<String> targetConceptIds,
             String idempotencyKey) {
 
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
@@ -75,7 +83,7 @@ public class LearningWorkflowEngine {
         // Step 1: Diagnose knowledge gaps & persist in PostgreSQL
         WorkflowStepExecution diagStep = startStep(wf.getId(), "DIAGNOSE_KNOWLEDGE_GAPS", 1);
         try {
-            List<Map<String, Object>> gaps = gapDiagnosisService.diagnoseTopGaps(userId);
+            List<Map<String, Object>> gaps = gapDiagnosisService.diagnoseGoalGaps(userId, targetDomain, targetConceptIds);
             for (Map<String, Object> g : gaps) {
                 KnowledgeDiagnosis kd = new KnowledgeDiagnosis();
                 kd.setUserId(userId);
@@ -103,7 +111,7 @@ public class LearningWorkflowEngine {
         // Step 2: Generate Goal & Plan -> AWAITING_APPROVAL
         WorkflowStepExecution planStep = startStep(wf.getId(), "GENERATE_LEARNING_PLAN", 1);
         Map<String, Object> goalPlan = planningEngine.createGoalAndPlan(
-                userId, title, description, targetDomain, targetDate, dailyStudyMinutes, "HIGH"
+                userId, title, description, targetDomain, targetDate, dailyStudyMinutes, "HIGH", targetConceptIds
         );
         LearningGoal goal = (LearningGoal) goalPlan.get("goal");
         LearningPlan plan = (LearningPlan) goalPlan.get("plan");
@@ -122,10 +130,13 @@ public class LearningWorkflowEngine {
                 .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
 
         if (!"AWAITING_APPROVAL".equals(wf.getCurrentState()) && !"PAUSED".equals(wf.getCurrentState())) {
-            return getWorkflowView(wf);
+            if (FINAL_STATES.contains(wf.getCurrentState()) || !isApproved(wf.getId())) {
+                throw new ConflictException("Cannot approve a workflow in state " + wf.getCurrentState());
+            }
+            return getWorkflowView(wf); // approved and running already
         }
 
-        WorkflowStepExecution appStep = startStep(wf.getId(), "HUMAN_APPROVAL_CHECKPOINT", 1);
+        WorkflowStepExecution appStep = startStep(wf.getId(), APPROVAL_STEP, 1);
         planningEngine.approvePlan(wf.getPlanId(), userId);
         wf.setCurrentState("ACTIVE");
         wf = workflowRepo.save(wf);
@@ -139,15 +150,19 @@ public class LearningWorkflowEngine {
             String workflowId,
             String userId,
             String interventionId,
-            double score) {
+            AssessmentSubmission submission) {
         LearningWorkflow wf = workflowRepo.findByIdAndUserId(workflowId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
+
+        if (!"AWAITING_ASSESSMENT".equals(wf.getCurrentState())) {
+            throw new ConflictException("Workflow in state " + wf.getCurrentState() + " is not awaiting an assessment");
+        }
 
         wf.setCurrentState("EVALUATING");
         workflowRepo.save(wf);
 
         WorkflowStepExecution evalStep = startStep(wf.getId(), "EVALUATE_INTERVENTION", 1);
-        Map<String, Object> evalResult = evaluationEngine.evaluateIntervention(interventionId, userId, score);
+        Map<String, Object> evalResult = evaluationEngine.evaluateIntervention(interventionId, workflowId, userId, submission);
         InterventionOutcome outcome = (InterventionOutcome) evalResult.get("outcome");
         finishStep(evalStep, "SUCCEEDED", outcome.getEvaluationSummary());
 
@@ -170,9 +185,11 @@ public class LearningWorkflowEngine {
     }
 
     private Map<String, Object> triggerNextIntervention(LearningWorkflow wf) {
+        requireApproved(wf);
         List<LearningPlanItem> items = planItemRepo.findByPlanIdOrderByOrderIndexAsc(wf.getPlanId());
         Optional<LearningPlanItem> nextOpt = items.stream()
-                .filter(i -> "PENDING".equals(i.getStatus()) || "IN_PROGRESS".equals(i.getStatus()))
+                // Over-capacity items sort last, so they are only offered once everything scheduled is done.
+                .filter(i -> List.of("PENDING", "IN_PROGRESS", GoalAndPlanningEngine.UNSCHEDULED).contains(i.getStatus()))
                 .findFirst();
 
         if (nextOpt.isEmpty()) {
@@ -206,10 +223,25 @@ public class LearningWorkflowEngine {
     public Map<String, Object> transitionControl(String workflowId, String userId, String action) {
         LearningWorkflow wf = workflowRepo.findByIdAndUserId(workflowId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
+        String state = wf.getCurrentState();
         switch (action.toUpperCase(Locale.ROOT)) {
-            case "PAUSE" -> wf.setCurrentState("PAUSED");
-            case "CANCEL" -> wf.setCurrentState("CANCELLED");
+            case "PAUSE" -> {
+                if (!Set.of("AWAITING_APPROVAL", "ACTIVE", "AWAITING_ASSESSMENT").contains(state)) {
+                    throw new ConflictException("Cannot pause a workflow in state " + state);
+                }
+                wf.setCurrentState("PAUSED");
+            }
+            case "CANCEL" -> {
+                if (Set.of("COMPLETED", "CANCELLED").contains(state)) {
+                    throw new ConflictException("Cannot cancel a workflow in state " + state);
+                }
+                wf.setCurrentState("CANCELLED");
+            }
             case "RESUME" -> {
+                requireApproved(wf);
+                if (!"PAUSED".equals(state)) {
+                    throw new ConflictException("Cannot resume a workflow in state " + state);
+                }
                 wf.setCurrentState("ACTIVE");
                 workflowRepo.save(wf);
                 return triggerNextIntervention(wf);
@@ -220,9 +252,28 @@ public class LearningWorkflowEngine {
         return getWorkflowView(wf);
     }
 
-    public void requireOwnedWorkflow(String workflowId, String userId) {
-        workflowRepo.findByIdAndUserId(workflowId, userId)
+    /** Sessions may only be executed for the caller's own, approved and unfinished workflow. */
+    public void requireExecutableWorkflow(String workflowId, String userId) {
+        LearningWorkflow wf = workflowRepo.findByIdAndUserId(workflowId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
+        requireApproved(wf);
+        if (!Set.of("ACTIVE", "AWAITING_ASSESSMENT").contains(wf.getCurrentState())) {
+            throw new ConflictException("Cannot execute a session for a workflow in state " + wf.getCurrentState());
+        }
+    }
+
+    private void requireApproved(LearningWorkflow wf) {
+        if (!isApproved(wf.getId())) {
+            throw new ConflictException("The learning plan has to be approved first");
+        }
+    }
+
+    private boolean isApproved(String workflowId) {
+        return isApproved(stepRepo.findByWorkflowIdOrderByStartedAtAsc(workflowId));
+    }
+
+    private static boolean isApproved(List<WorkflowStepExecution> steps) {
+        return steps.stream().anyMatch(s -> APPROVAL_STEP.equals(s.getStepName()) && "SUCCEEDED".equals(s.getStatus()));
     }
 
     public List<Map<String, Object>> listWorkflows(String userId) {
@@ -232,9 +283,11 @@ public class LearningWorkflowEngine {
     }
 
     public Map<String, Object> getWorkflowView(LearningWorkflow wf) {
+        List<WorkflowStepExecution> steps = stepRepo.findByWorkflowIdOrderByStartedAtAsc(wf.getId());
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("workflow", wf);
-        view.put("steps", stepRepo.findByWorkflowIdOrderByStartedAtAsc(wf.getId()));
+        view.put("approved", isApproved(steps));
+        view.put("steps", steps);
         view.put("planItems", wf.getPlanId() != null
                 ? planItemRepo.findByPlanIdOrderByOrderIndexAsc(wf.getPlanId())
                 : List.of());
@@ -244,7 +297,7 @@ public class LearningWorkflowEngine {
     private WorkflowStepExecution startStep(String workflowId, String stepName, int attempt) {
         WorkflowStepExecution step = new WorkflowStepExecution();
         step.setWorkflowId(workflowId);
-        step.setStepName(stepName);
+        step.setStepName(stepName.length() > 80 ? stepName.substring(0, 80) : stepName); // column length
         step.setStatus("STARTED");
         step.setAttemptNumber(attempt);
         return stepRepo.save(step);

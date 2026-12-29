@@ -11,13 +11,14 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import java.io.IOException;
 import java.util.Map;
 
-/** Admits a request only if its principal holds the role required by the route. */
+/** Admits a request only if it has a principal and that principal holds the role required by the route, if any. */
 class RoleGuardInterceptor implements HandlerInterceptor {
 
     private final PrincipalResolver principalResolver;
     private final ObjectMapper objectMapper;
     private final Role requiredRole;
 
+    /** @param requiredRole null to admit every role */
     RoleGuardInterceptor(PrincipalResolver principalResolver, ObjectMapper objectMapper, Role requiredRole) {
         this.principalResolver = principalResolver;
         this.objectMapper = objectMapper;
@@ -29,7 +30,7 @@ class RoleGuardInterceptor implements HandlerInterceptor {
         if (CorsUtils.isPreFlightRequest(request)) return true; // browsers send preflights without credentials
         try {
             AuthPrincipal principal = principalResolver.resolve(request);
-            if (!principal.roles().contains(requiredRole)) {
+            if (requiredRole != null && !principal.roles().contains(requiredRole)) {
                 throw new AuthException(HttpStatus.FORBIDDEN, "Requires role " + requiredRole);
             }
             request.setAttribute(AuthPrincipal.REQUEST_ATTRIBUTE, principal);

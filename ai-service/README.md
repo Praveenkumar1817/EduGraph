@@ -158,6 +158,9 @@ Example:
 ```env
 EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 EMBEDDING_DIMENSION=384
+OLLAMA_ENABLED=true
+OLLAMA_URL=http://localhost:11434/api/generate
+OLLAMA_MODEL=qwen2.5:3b
 HOST=0.0.0.0
 PORT=8000
 ```
@@ -169,6 +172,18 @@ A sample configuration is provided in:
 ```
 
 Do not commit the `.env` file to Git.
+
+### Ollama (optional)
+
+A local Ollama server improves concept extraction, answers and quizzes. Without it, the local
+embedding, KeyBERT and NLI models are used instead.
+
+* `OLLAMA_ENABLED=false` never contacts Ollama.
+* Connecting is limited to 0.3 seconds, and the result is remembered for 60 seconds.
+* The service checks once at startup. While Ollama is unavailable, later checks run in the
+  background, so requests go straight to the local fallback. After you start Ollama, it is
+  picked up within about 60 seconds of use, without a restart.
+* A call that times out also switches to the fallback for 60 seconds.
 
 ---
 
@@ -424,6 +439,13 @@ Server-side errors are logged for debugging.
 ---
 
 # Testing
+
+```powershell
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests use the real local models and do not need Ollama.
 
 The following tests were performed for Phase 4.1.
 

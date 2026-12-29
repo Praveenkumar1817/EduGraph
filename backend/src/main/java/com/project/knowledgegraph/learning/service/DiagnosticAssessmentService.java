@@ -1,5 +1,7 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.auth.CurrentUser;
+import com.project.knowledgegraph.common.ConflictException;
 import com.project.knowledgegraph.learning.dto.ConceptStateDto;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -7,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * Closes cold-start and passive-reading blind spots via:
@@ -19,16 +22,19 @@ public class DiagnosticAssessmentService {
     private final Neo4jClient neo4jClient;
     private final AiServiceClient aiServiceClient;
     private final CognitiveStateService cognitiveStateService;
+    private final AssessmentAttemptService attemptService;
 
     private final Map<String, DiagnosticSession> sessions = new ConcurrentHashMap<>();
 
     public DiagnosticAssessmentService(
             Neo4jClient neo4jClient,
             AiServiceClient aiServiceClient,
-            CognitiveStateService cognitiveStateService) {
+            CognitiveStateService cognitiveStateService,
+            AssessmentAttemptService attemptService) {
         this.neo4jClient = neo4jClient;
         this.aiServiceClient = aiServiceClient;
         this.cognitiveStateService = cognitiveStateService;
+        this.attemptService = attemptService;
     }
 
     public static class DiagnosticSession {
@@ -39,6 +45,8 @@ public class DiagnosticAssessmentService {
         public int high;
         public int currentMid;
         public int asked = 0;
+        /** The question currently shown to the student. */
+        public AnswerKey.Question currentQuestion;
         public final int maxQuestions = 5;
         public final List<String> calibratedKnown = new ArrayList<>();
         public final List<String> calibratedWeak = new ArrayList<>();
@@ -85,19 +93,41 @@ public class DiagnosticAssessmentService {
         return buildNextStepResponse(session);
     }
 
-    public Map<String, Object> submitDiagnosticAnswer(String sessionId, boolean isCorrect) {
+    /** Grades the chosen option against the question the session is waiting for. */
+    public Map<String, Object> submitDiagnosticAnswer(String sessionId, String userId, int stepNumber, int selectedIndex) {
+        return answerStep(sessionId, userId, stepNumber, session -> {
+            AnswerKey.Question question = session.currentQuestion;
+            if (question == null) throw new IllegalArgumentException("This question cannot be answered by option index");
+            AssessmentSubmission.requireOption(selectedIndex, question.optionCount());
+            return selectedIndex == question.correctIndex();
+        });
+    }
+
+    public Map<String, Object> submitDiagnosticAnswer(String sessionId, String userId, int stepNumber, boolean isCorrect) {
+        return answerStep(sessionId, userId, stepNumber, session -> isCorrect);
+    }
+
+    private Map<String, Object> answerStep(
+            String sessionId, String userId, int stepNumber, Predicate<DiagnosticSession> grader) {
         DiagnosticSession session = sessions.get(sessionId);
         if (session == null) {
             return Map.of("done", true, "error", "Diagnostic session expired or not found.");
         }
+        CurrentUser.requireOwner(session.userId, userId);
+        synchronized (session) { // a parallel duplicate waits here and then finds its step already answered
+            if (stepNumber != session.asked + 1) {
+                throw new ConflictException("Step " + stepNumber + " is not the open question; it may have been answered already");
+            }
+            return advance(session, grader.test(session));
+        }
+    }
 
+    private Map<String, Object> advance(DiagnosticSession session, boolean isCorrect) {
         Map<String, Object> cur = session.orderedConcepts.get(session.currentMid);
         String cid = String.valueOf(cur.get("id"));
         String cname = String.valueOf(cur.get("name"));
-        session.asked++;
 
         if (isCorrect) {
-            session.calibratedKnown.add(cname);
             // Calibrate this concept and its prerequisites up to currentMid as known
             cognitiveStateService.updateFromObservation(session.userId, cid, "MARK_MASTERED", 1.0);
             neo4jClient.query("""
@@ -114,15 +144,17 @@ public class DiagnosticAssessmentService {
                     .forEach(r -> cognitiveStateService.updateFromObservation(
                             session.userId, String.valueOf(r.get("preId")), "MARK_MASTERED", 1.0
                     ));
+            session.calibratedKnown.add(cname);
             session.low = session.currentMid + 1;
         } else {
-            session.calibratedWeak.add(cname);
             cognitiveStateService.updateFromObservation(session.userId, cid, "MARK_NEEDS_REVIEW", 0.0);
+            session.calibratedWeak.add(cname);
             session.high = session.currentMid - 1;
         }
+        session.asked++; // only now, so that a step whose mastery update failed can be repeated
 
         if (session.low > session.high || session.asked >= session.maxQuestions) {
-            sessions.remove(sessionId);
+            sessions.remove(session.sessionId);
             String frontierName = session.low < session.orderedConcepts.size()
                     ? String.valueOf(session.orderedConcepts.get(session.low).get("name"))
                     : "Advanced Mastery";
@@ -149,6 +181,9 @@ public class DiagnosticAssessmentService {
         String desc = String.valueOf(concept.get("description"));
 
         Map<String, Object> questionObj = generateSingleProbeQuestion(cid, cname, domain, desc, session.orderedConcepts);
+
+        List<AnswerKey.Question> key = AnswerKey.ofQuiz(Map.of("questions", List.of(questionObj))).questions();
+        session.currentQuestion = key.isEmpty() ? null : key.get(0);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("done", false);
@@ -260,11 +295,14 @@ public class DiagnosticAssessmentService {
         }
 
         Map<String, Object> verification = aiServiceClient.verifyExplanation(conceptId, cname, explanation, chunks);
-        double score = verification != null && verification.get("comprehensionScore") instanceof Number n
-                ? n.doubleValue()
-                : 0.5;
-
-        ConceptStateDto updatedState = cognitiveStateService.updateFromObservation(uid, conceptId, "QUIZ_ANSWER", score);
+        // Without a verdict there is no evidence: leave mastery alone and let the student submit the same text again.
+        Double verified = verification != null && verification.get("comprehensionScore") instanceof Number n
+                ? Double.valueOf(n.doubleValue())
+                : null;
+        double score = verified != null ? verified : 0.5;
+        ConceptStateDto updatedState = verified != null
+                ? attemptService.recordExplanation(conceptId, uid, explanation, verified)
+                : null;
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("verification", verification != null ? verification : Map.of(

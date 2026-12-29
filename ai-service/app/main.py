@@ -11,6 +11,7 @@ from app.config import (
 from app.routes.embedding_routes import router
 from app.routes.recommendation_routes import router as recommendation_router
 from app.services.embedding_service import embedding_service
+from app.services.ollama_client import ollama_client
 
 
 logging.basicConfig(
@@ -19,6 +20,9 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
+
+# Learn whether Ollama is there now, so that the first request does not wait for the check.
+ollama_client.is_available()
 
 
 app = FastAPI(

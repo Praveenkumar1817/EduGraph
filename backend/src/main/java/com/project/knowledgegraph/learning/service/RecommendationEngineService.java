@@ -19,6 +19,10 @@ public class RecommendationEngineService {
 
     private static final double PPR_ALPHA = 0.25;
 
+    // Same thresholds GapDiagnosisService uses to call a prerequisite weak or decaying
+    private static final double WEAK_MASTERY = 0.70;
+    private static final double LOW_RETRIEVABILITY = 0.80;
+
     private final Neo4jClient neo4jClient;
     private final AiServiceClient aiServiceClient;
 
@@ -146,21 +150,8 @@ public class RecommendationEngineService {
                 .max().orElse(1);
         if (maxUnlock <= 0) maxUnlock = 1;
 
-        // Collect failed/struggled concept IDs to identify ROOT_CAUSE_REMEDIATION ancestors
-        Set<String> struggledAncestors = new HashSet<>();
-        Collection<Map<String, Object>> ancRows = neo4jClient.query("""
-                MATCH (c:Concept)
-                OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(cs:ConceptState)-[:FOR_CONCEPT]->(c)
-                WHERE c.masteryStatus = 'NEEDS_REVIEW' OR coalesce(cs.lapses, 0) > 0
-                MATCH (anc:Concept)-[:PREREQUISITE_OF*1..2]->(c)
-                RETURN DISTINCT anc.id AS ancId
-                """)
-                .bind(uid).to("uid")
-                .fetch()
-                .all();
-        for (Map<String, Object> ar : ancRows) {
-            struggledAncestors.add(String.valueOf(ar.get("ancId")));
-        }
+        // Prerequisites of struggled concepts; only the weak or decayed ones become ROOT_CAUSE_REMEDIATION below
+        Set<String> struggledAncestors = findPrerequisitesOfStruggledConcepts(uid);
 
         // Domain readiness tracking + Stage 1 & Stage 2 candidate scoring
         Map<String, int[]> domainCounts = new HashMap<>();
@@ -206,7 +197,9 @@ public class RecommendationEngineService {
 
             // Stage 1: Multi-Channel Candidate Recall
             String channel = null;
-            if ((upstreamFlag || struggledAncestors.contains(id)) && pMastery < 0.70) {
+            boolean weakMastery = pMastery < WEAK_MASTERY;
+            if ((upstreamFlag && weakMastery)
+                    || (struggledAncestors.contains(id) && (weakMastery || retrievability < LOW_RETRIEVABILITY))) {
                 channel = "ROOT_CAUSE_REMEDIATION";
             } else if (pMastery >= 0.80 && retrievability < 0.85) {
                 channel = "FSRS_RETENTION";
@@ -239,7 +232,11 @@ public class RecommendationEngineService {
 
             List<String> reasons = new ArrayList<>();
             if ("ROOT_CAUSE_REMEDIATION".equals(channel)) {
-                reasons.add(diagnosticReason != null ? diagnosticReason : "Weak prerequisite of a struggled concept");
+                if (!weakMastery) {
+                    reasons.add("Decayed prerequisite of a struggled concept (" + Math.round(retrievability * 100) + "% retrievability)");
+                } else {
+                    reasons.add(diagnosticReason != null ? diagnosticReason : "Weak prerequisite of a struggled concept");
+                }
             } else if ("FSRS_RETENTION".equals(channel)) {
                 reasons.add("Memory decay alert (" + Math.round(retrievability * 100) + "% retrievability)");
             } else if ("ZPD_FRONTIER".equals(channel)) {
@@ -334,6 +331,27 @@ public class RecommendationEngineService {
         result.put("recommendations", finalRecs);
         result.put("topicReadiness", topicReadiness);
         return result;
+    }
+
+    /** Ids of all 1..2 hop prerequisites of the concepts this user struggles with, whatever their own mastery. */
+    Set<String> findPrerequisitesOfStruggledConcepts(String uid) {
+        // The WITH matters: a WHERE directly after OPTIONAL MATCH only filters the optional part, never the concepts.
+        Collection<Map<String, Object>> rows = neo4jClient.query("""
+                MATCH (c:Concept)
+                OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(cs:ConceptState)-[:FOR_CONCEPT]->(c)
+                WITH c, cs
+                WHERE c.masteryStatus = 'NEEDS_REVIEW' OR coalesce(cs.lapses, 0) > 0
+                MATCH (anc:Concept)-[:PREREQUISITE_OF*1..2]->(c)
+                RETURN DISTINCT anc.id AS ancId
+                """)
+                .bind(uid).to("uid")
+                .fetch()
+                .all();
+        Set<String> ids = new HashSet<>();
+        for (Map<String, Object> row : rows) {
+            ids.add(String.valueOf(row.get("ancId")));
+        }
+        return ids;
     }
 
     private Map<String, Double> computePpr(Set<String> nodes, Map<String, List<String>> adj, Map<String, Double> seedWeights) {

@@ -1,5 +1,7 @@
 package com.project.knowledgegraph.intelligence.service;
 
+import com.project.knowledgegraph.common.ConflictException;
+import com.project.knowledgegraph.common.DomainMatcher;
 import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.intelligence.domain.LearningGoal;
 import com.project.knowledgegraph.intelligence.domain.LearningPlan;
@@ -22,6 +24,13 @@ import java.util.*;
  */
 @Service
 public class GoalAndPlanningEngine {
+
+    /** Status of plan items that do not fit into the study time left before the deadline (scheduledDay 0). */
+    static final String UNSCHEDULED = "UNSCHEDULED";
+
+    private static final int MAX_HORIZON_DAYS = 365;
+
+    private record PlannedConcept(String id, String name, int minutes, String actionType, String rationale) {}
 
     private final Neo4jClient neo4jClient;
     private final LearningGoalRepository goalRepo;
@@ -47,13 +56,16 @@ public class GoalAndPlanningEngine {
             String targetDomain,
             LocalDate targetDate,
             int dailyStudyMinutes,
-            String priority) {
+            String priority,
+            List<String> targetConceptIds) {
+        requireKnownConcepts(targetConceptIds);
 
         LearningGoal goal = new LearningGoal();
         goal.setUserId(userId);
         goal.setTitle(title);
         goal.setDescription(description);
         goal.setTargetDomain(targetDomain);
+        goal.setTargetConceptIdsCsv(targetConceptIds.isEmpty() ? null : String.join(",", targetConceptIds));
         goal.setTargetDate(targetDate != null ? targetDate : LocalDate.now().plusDays(7));
         goal.setDailyStudyMinutes(Math.max(15, dailyStudyMinutes));
         goal.setPriority(priority != null && !priority.isBlank() ? priority : "HIGH");
@@ -80,18 +92,22 @@ public class GoalAndPlanningEngine {
         LearningGoal goal = goalRepo.findByIdAndUserId(goalId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Goal not found"));
 
-        Optional<LearningPlan> prevOpt = planRepo.findFirstByGoalIdOrderByVersionDesc(goalId);
+        // Each version lists only what was still open, so completed work has to be collected from all of them.
+        List<LearningPlan> previousPlans = planRepo.findByGoalIdOrderByVersionDesc(goalId);
         Set<String> completedConceptIds = new HashSet<>();
-        int nextVersion = 1;
-        if (prevOpt.isPresent()) {
-            LearningPlan prev = prevOpt.get();
-            nextVersion = prev.getVersion() + 1;
-            List<LearningPlanItem> prevItems = itemRepo.findByPlanIdOrderByOrderIndexAsc(prev.getId());
-            for (LearningPlanItem it : prevItems) {
+        for (LearningPlan previous : previousPlans) {
+            for (LearningPlanItem it : itemRepo.findByPlanIdOrderByOrderIndexAsc(previous.getId())) {
                 if ("COMPLETED".equals(it.getStatus())) {
                     completedConceptIds.add(it.getConceptId());
                 }
             }
+        }
+        // Replanning adapts an approved plan; it does not approve one the student has not accepted yet.
+        boolean approved = previousPlans.stream().anyMatch(p -> "APPROVED".equals(p.getStatus()));
+        int nextVersion = 1;
+        if (!previousPlans.isEmpty()) {
+            LearningPlan prev = previousPlans.get(0);
+            nextVersion = prev.getVersion() + 1;
             prev.setStatus("SUPERSEDED");
             planRepo.save(prev);
         }
@@ -99,27 +115,54 @@ public class GoalAndPlanningEngine {
         String rationale = "Incremental replan (v" + nextVersion + "): "
                 + (reason != null && !reason.isBlank() ? reason : "Adapted to latest BKT/FSRS state and progress.");
         LearningPlan newPlan = buildPlanForGoal(goal, nextVersion, completedConceptIds, rationale);
-        newPlan.setStatus("APPROVED");
-        newPlan = planRepo.save(newPlan);
+        if (approved) {
+            newPlan.setStatus("APPROVED");
+            newPlan = planRepo.save(newPlan);
+        }
 
         return assembleGoalView(goal, newPlan);
     }
 
+    /** Completes the item's concept: the assessment covers the whole concept, so its other parts are done as well. */
     @Transactional
     public void markPlanItemCompleted(String planItemId) {
         itemRepo.findById(planItemId).ifPresent(item -> {
-            item.setStatus("COMPLETED");
-            item.setCompletedAt(Instant.now());
-            itemRepo.save(item);
+            List<LearningPlanItem> parts = itemRepo.findByPlanIdOrderByOrderIndexAsc(item.getPlanId()).stream()
+                    .filter(i -> i.getConceptId().equals(item.getConceptId()) && !"COMPLETED".equals(i.getStatus()))
+                    .toList();
+            for (LearningPlanItem part : parts) {
+                part.setStatus("COMPLETED");
+                part.setCompletedAt(Instant.now());
+            }
+            itemRepo.saveAll(parts);
             refreshGoalProgress(item.getPlanId());
         });
     }
 
-    /** Rejects plan items that belong to another user (or do not exist) with the same 404. */
-    public void requireOwnedPlanItem(String planItemId, String userId) {
-        itemRepo.findById(planItemId)
+    /**
+     * Rejects plan items that belong to another user (or do not exist) with the same 404, and items of a plan
+     * the student has not approved.
+     */
+    public void requireExecutablePlanItem(String planItemId, String userId) {
+        LearningPlan plan = itemRepo.findById(planItemId)
                 .flatMap(item -> planRepo.findByIdAndUserId(item.getPlanId(), userId))
                 .orElseThrow(() -> new ResourceNotFoundException("Plan item not found"));
+        if (!"APPROVED".equals(plan.getStatus())) {
+            throw new ConflictException("The learning plan is not approved (status " + plan.getStatus() + ")");
+        }
+    }
+
+    private void requireKnownConcepts(List<String> conceptIds) {
+        if (conceptIds.isEmpty()) return;
+        Set<String> unknown = new LinkedHashSet<>(conceptIds);
+        neo4jClient.query("MATCH (c:Concept) WHERE c.id IN $ids RETURN c.id AS id")
+                .bind(conceptIds).to("ids")
+                .fetch()
+                .all()
+                .forEach(row -> unknown.remove(String.valueOf(row.get("id"))));
+        if (!unknown.isEmpty()) {
+            throw new IllegalArgumentException("Unknown target concepts: " + String.join(", ", unknown));
+        }
     }
 
     private void refreshGoalProgress(String planId) {
@@ -141,13 +184,15 @@ public class GoalAndPlanningEngine {
             int version,
             Set<String> alreadyCompletedConceptIds,
             String rationale) {
-        String dom = goal.getTargetDomain() != null && !goal.getTargetDomain().isBlank() && !"ALL".equalsIgnoreCase(goal.getTargetDomain())
-                ? goal.getTargetDomain().trim()
-                : "";
+        List<String> targetIds = goal.getTargetConceptIdsCsv() == null
+                ? List.of()
+                : List.of(goal.getTargetConceptIdsCsv().split(","));
 
         Collection<Map<String, Object>> rows = neo4jClient.query("""
                 MATCH (c:Concept)
-                WHERE $dom = '' OR toLower(coalesce(c.domain, 'General')) CONTAINS toLower($dom)
+                WHERE ($domainPattern = '' AND size($targetIds) = 0)
+                   OR ($domainPattern <> '' AND coalesce(c.domain, 'General') =~ $domainPattern)
+                   OR EXISTS { MATCH (c)-[:PREREQUISITE_OF*0..6]->(target:Concept) WHERE target.id IN $targetIds }
                 OPTIONAL MATCH p = (pre:Concept)-[:PREREQUISITE_OF*1..6]->(c)
                 WITH c, max(coalesce(length(p), 0)) AS topoDepth
                 OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c)
@@ -163,13 +208,14 @@ public class GoalAndPlanningEngine {
                 ORDER BY topoDepth ASC, unlockCount DESC, c.name ASC
                 LIMIT 25
                 """)
-                .bind(dom).to("dom")
+                .bind(DomainMatcher.pattern(goal.getTargetDomain())).to("domainPattern")
+                .bind(targetIds).to("targetIds")
                 .bind(goal.getUserId()).to("uid")
                 .fetch()
                 .all();
 
         int horizonDays = goal.getTargetDate() != null
-                ? (int) Math.max(1, Math.min(30, ChronoUnit.DAYS.between(LocalDate.now(), goal.getTargetDate())))
+                ? (int) Math.max(1, Math.min(MAX_HORIZON_DAYS, ChronoUnit.DAYS.between(LocalDate.now(), goal.getTargetDate())))
                 : 7;
         int dailyBudget = Math.max(15, goal.getDailyStudyMinutes());
 
@@ -181,12 +227,7 @@ public class GoalAndPlanningEngine {
         plan.setRationale(rationale);
         plan = planRepo.save(plan);
 
-        List<LearningPlanItem> items = new ArrayList<>();
-        int curDay = 1;
-        int dayMinutesUsed = 0;
-        int totalMin = 0;
-        int order = 1;
-
+        List<PlannedConcept> concepts = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             String cid = String.valueOf(r.get("id"));
             String cname = String.valueOf(r.get("name"));
@@ -201,31 +242,46 @@ public class GoalAndPlanningEngine {
                 continue;
             }
 
-            if (dayMinutesUsed + estMin > dailyBudget && curDay < horizonDays) {
-                curDay++;
-                dayMinutesUsed = 0;
-            }
-            dayMinutesUsed += estMin;
-            totalMin += estMin;
-
             String actionType = (pM >= 0.70 && ret < 0.85) ? "TARGETED_REVISION"
                     : (depth == 0 ? "TARGETED_EXPLANATION" : "ADAPTIVE_ASSESSMENT");
 
+            concepts.add(new PlannedConcept(cid, cname, estMin, actionType,
+                    String.format("Depth %d • Mastery %d%% • Ret %d%%", depth, Math.round(pM * 100), Math.round(ret * 100))));
+        }
+
+        List<LearningPlanItem> items = new ArrayList<>();
+        int totalMin = 0;
+        int unscheduledMin = 0;
+        for (StudyPlanScheduler.StudyBlock block : StudyPlanScheduler.schedule(
+                concepts.stream().map(PlannedConcept::minutes).toList(), horizonDays, dailyBudget)) {
+            PlannedConcept concept = concepts.get(block.conceptIndex());
+            totalMin += block.minutes();
+            if (!block.scheduled()) unscheduledMin += block.minutes();
+
             LearningPlanItem item = new LearningPlanItem();
             item.setPlanId(plan.getId());
-            item.setConceptId(cid);
-            item.setConceptName(cname);
-            item.setOrderIndex(order++);
-            item.setScheduledDay(curDay);
-            item.setActionType(actionType);
-            item.setEstimatedMinutes(estMin);
-            item.setStatus("PENDING");
-            item.setRationale(String.format("Depth %d • Mastery %d%% • Ret %d%%", depth, Math.round(pM * 100), Math.round(ret * 100)));
+            item.setConceptId(concept.id());
+            item.setConceptName(block.partCount() > 1
+                    ? concept.name() + " (Part " + block.part() + "/" + block.partCount() + ")"
+                    : concept.name());
+            item.setOrderIndex(items.size() + 1);
+            item.setScheduledDay(block.day());
+            item.setActionType(concept.actionType());
+            item.setEstimatedMinutes(block.minutes());
+            item.setStatus(block.scheduled() ? "PENDING" : UNSCHEDULED);
+            item.setRationale(block.scheduled()
+                    ? concept.rationale()
+                    : "Over capacity: does not fit before the deadline • " + concept.rationale());
             items.add(item);
         }
 
         itemRepo.saveAll(items);
         plan.setTotalEstimatedMinutes(totalMin);
+        if (unscheduledMin > 0) {
+            plan.setRationale(rationale + String.format(
+                    " Over capacity: %d min needed, %d min available before the deadline, %d min unscheduled.",
+                    totalMin, horizonDays * dailyBudget, unscheduledMin));
+        }
         return planRepo.save(plan);
     }
 

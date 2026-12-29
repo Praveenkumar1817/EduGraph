@@ -58,9 +58,9 @@ npm run dev
 *The frontend runs on `http://localhost:5173`.*
 
 ### 6. Authentication (optional)
-By default the app runs in **demo mode**: no login, and requests act as `default-user` with both student and faculty access. An `X-User-Id` header selects another student. Demo mode separates users but does not authenticate them.
+By default the app runs in **demo mode**: no login, and requests act as `default-user` with both student and faculty access. An `X-User-Id` header (or, on `/api/learning/**`, a `userId` parameter) selects another student. Demo mode separates users but does not authenticate them.
 
-To require signed tokens on `/api/intelligence/**` (role `STUDENT`) and `/api/governance/**` (role `FACULTY`), start the backend with:
+To require signed tokens on `/api/intelligence/**` (role `STUDENT`), `/api/governance/**` (role `FACULTY`) and `/api/learning/**` (any role), start the backend with:
 
 | Variable | Purpose |
 |---|---|
@@ -70,10 +70,13 @@ To require signed tokens on `/api/intelligence/**` (role `STUDENT`) and `/api/go
 
 Request a token with `{"userId": "alice", "role": "STUDENT"}` and send it as `Authorization: Bearer <token>`. The frontend sends the token stored in `localStorage["edugraph.token"]`.
 
+The token decides whose data is used: a different `X-User-Id` or `userId` is answered with 403. Faculty see and manage only the courses they created; courses from before ownership was recorded belong to `default-user`.
+
 ### 7. Tests
 ```bash
 cd backend
 ./mvnw test                                  # unit tests, no services needed
+./mvnw test -Dtest=GraphQueryScopingIT       # needs Neo4j only; rolls back everything it writes
 ./mvnw test -Dtest=DbmsExamWorkflowE2EIT     # needs Docker, the AI service (8000) and the backend (8081) running
 ```
 

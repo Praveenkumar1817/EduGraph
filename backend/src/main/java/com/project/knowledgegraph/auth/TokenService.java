@@ -30,7 +30,7 @@ public class TokenService {
     public TokenService(
             @Value("${edugraph.auth.token-secret:}") String configuredSecret,
             @Value("${edugraph.auth.token-ttl:12h}") Duration ttl,
-            @Value("${edugraph.auth.demo-mode:true}") boolean demoMode) {
+            @Value("${edugraph.auth.demo-mode:false}") boolean demoMode) {
         this.ttl = ttl;
         if (configuredSecret.isBlank()) {
             if (!demoMode) {

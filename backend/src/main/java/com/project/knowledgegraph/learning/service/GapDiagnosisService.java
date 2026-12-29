@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.common.DomainMatcher;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
 
@@ -161,7 +162,46 @@ public class GapDiagnosisService {
                 .bind(uid).to("uid")
                 .fetch()
                 .all();
+        return diagnoseAll(candidates, uid);
+    }
 
+    /**
+     * Top gaps for one learning goal. Candidates come only from the goal's target concepts, the concepts of
+     * its domain, and the PREREQUISITE_OF ancestors of either. The domain filter is the one the goal planner
+     * uses, so diagnoses and plan cover the same topic. A goal without any scope ("ALL") is diagnosed globally.
+     */
+    public List<Map<String, Object>> diagnoseGoalGaps(String userId, String targetDomain, Collection<String> targetConceptIds) {
+        String domainPattern = DomainMatcher.pattern(targetDomain);
+        List<String> targetIds = targetConceptIds == null ? List.of() : List.copyOf(targetConceptIds);
+        if (domainPattern.isEmpty() && targetIds.isEmpty()) {
+            return diagnoseTopGaps(userId);
+        }
+
+        String uid = (userId == null || userId.isBlank()) ? GraphMetricsService.DEFAULT_USER_ID : userId.trim();
+        Collection<Map<String, Object>> candidates = neo4jClient.query("""
+                MATCH (target:Concept)
+                WHERE target.id IN $targetIds
+                   OR ($domainPattern <> '' AND coalesce(target.domain, 'General') =~ $domainPattern)
+                MATCH (c:Concept)-[:PREREQUISITE_OF*0..6]->(target)
+                WITH c, max(CASE WHEN c = target THEN 1 ELSE 0 END) AS isTarget
+                WHERE EXISTS { (:Concept)-[:PREREQUISITE_OF]->(c) }
+                OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c)
+                WITH c, isTarget,
+                     coalesce(s.pMastery, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 0.90 WHEN $uid = 'default-user' AND c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pm
+                WHERE pm < 0.80
+                RETURN c.id AS id
+                ORDER BY pm ASC, isTarget DESC, c.name ASC
+                LIMIT 5
+                """)
+                .bind(targetIds).to("targetIds")
+                .bind(domainPattern).to("domainPattern")
+                .bind(uid).to("uid")
+                .fetch()
+                .all();
+        return diagnoseAll(candidates, uid);
+    }
+
+    private List<Map<String, Object>> diagnoseAll(Collection<Map<String, Object>> candidates, String uid) {
         List<Map<String, Object>> reports = new ArrayList<>();
         for (Map<String, Object> row : candidates) {
             reports.add(diagnoseConcept(String.valueOf(row.get("id")), uid));

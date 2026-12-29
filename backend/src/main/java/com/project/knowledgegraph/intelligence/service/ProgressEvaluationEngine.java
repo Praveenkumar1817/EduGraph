@@ -1,11 +1,14 @@
 package com.project.knowledgegraph.intelligence.service;
 
+import com.project.knowledgegraph.common.ConflictException;
 import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.intelligence.domain.InterventionOutcome;
 import com.project.knowledgegraph.intelligence.domain.LearningIntervention;
 import com.project.knowledgegraph.intelligence.repository.InterventionOutcomeRepository;
 import com.project.knowledgegraph.intelligence.repository.LearningInterventionRepository;
 import com.project.knowledgegraph.learning.dto.ConceptStateDto;
+import com.project.knowledgegraph.learning.service.AnswerKey;
+import com.project.knowledgegraph.learning.service.AssessmentSubmission;
 import com.project.knowledgegraph.learning.service.CognitiveStateService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Module F: Closed-Loop Progress Evaluation Engine.
@@ -54,10 +58,25 @@ public class ProgressEvaluationEngine {
         return "INCONCLUSIVE";
     }
 
+    /**
+     * Grades an intervention's assessment, once.
+     *
+     * @param workflowId the workflow it is submitted through, null for a stand-alone session
+     */
     @Transactional
-    public Map<String, Object> evaluateIntervention(String interventionId, String userId, double assessmentScore) {
+    public Map<String, Object> evaluateIntervention(
+            String interventionId, String workflowId, String userId, AssessmentSubmission submission) {
         LearningIntervention intervention = interventionRepo.findByIdAndUserId(interventionId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Intervention not found"));
+        if (!Objects.equals(intervention.getWorkflowId(), workflowId)) {
+            throw new ConflictException(intervention.getWorkflowId() == null
+                    ? "This session is not part of the workflow"
+                    : "This session must be assessed through its own workflow");
+        }
+        double assessmentScore = submission.grade(AnswerKey.fromJson(intervention.getAnswerKeyJson()));
+        if (interventionRepo.claimForEvaluation(interventionId) == 0) {
+            throw new ConflictException("This assessment was already submitted");
+        }
 
         ConceptStateDto postState = cognitiveStateService.updateFromObservation(
                 userId,

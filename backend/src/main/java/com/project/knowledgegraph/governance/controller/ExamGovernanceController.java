@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.governance.controller;
 
+import com.project.knowledgegraph.auth.CurrentUser;
 import com.project.knowledgegraph.governance.service.ExamGovernanceService;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -16,19 +17,21 @@ import java.util.Map;
 public class ExamGovernanceController {
 
     private final ExamGovernanceService governanceService;
+    private final CurrentUser currentUser;
 
-    public ExamGovernanceController(ExamGovernanceService governanceService) {
+    public ExamGovernanceController(ExamGovernanceService governanceService, CurrentUser currentUser) {
         this.governanceService = governanceService;
+        this.currentUser = currentUser;
     }
 
     @GetMapping("/courses")
     public List<Map<String, Object>> listCourses() {
-        return governanceService.listCourses();
+        return governanceService.listCourses(currentUser.id());
     }
 
     @GetMapping("/courses/{courseId}")
     public Map<String, Object> getCourseDetails(@PathVariable String courseId) {
-        return governanceService.getCourseDetails(courseId);
+        return governanceService.getCourseDetails(courseId, currentUser.id());
     }
 
     @PostMapping(value = "/syllabus", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -39,7 +42,7 @@ public class ExamGovernanceController {
             @RequestParam(value = "file", required = false) MultipartFile file
     ) {
         try {
-            return ResponseEntity.ok(governanceService.createCourseFromSyllabus(courseName, courseCode, syllabusText, file));
+            return ResponseEntity.ok(governanceService.createCourseFromSyllabus(currentUser.id(), courseName, courseCode, syllabusText, file));
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -52,7 +55,7 @@ public class ExamGovernanceController {
             @RequestParam("file") MultipartFile file
     ) {
         try {
-            return ResponseEntity.ok(governanceService.uploadCourseMaterial(courseId, section, file));
+            return ResponseEntity.ok(governanceService.uploadCourseMaterial(courseId, currentUser.id(), section, file));
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -66,7 +69,7 @@ public class ExamGovernanceController {
             @RequestParam(value = "minHotPct", required = false) Integer minHotPct
     ) {
         try {
-            return ResponseEntity.ok(governanceService.auditQuestionPaper(courseId, examText, file, minHotPct));
+            return ResponseEntity.ok(governanceService.auditQuestionPaper(courseId, currentUser.id(), examText, file, minHotPct));
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -74,7 +77,7 @@ public class ExamGovernanceController {
 
     @DeleteMapping("/courses/{courseId}")
     public ResponseEntity<Void> deleteCourse(@PathVariable String courseId) {
-        governanceService.deleteCourse(courseId);
+        governanceService.deleteCourse(courseId, currentUser.id());
         return ResponseEntity.ok().build();
     }
 
@@ -83,6 +86,6 @@ public class ExamGovernanceController {
             @PathVariable String courseId,
             @RequestParam("fileName") String fileName,
             @RequestParam(value = "section", required = false) String section) {
-        return ResponseEntity.ok(governanceService.deleteCourseMaterial(courseId, fileName, section));
+        return ResponseEntity.ok(governanceService.deleteCourseMaterial(courseId, currentUser.id(), fileName, section));
     }
 }

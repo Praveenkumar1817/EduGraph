@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>A Bearer token is always authoritative; an invalid one is rejected, never downgraded to demo access.</li>
- *   <li>Demo mode (default) also accepts self-declared {@code X-User-Id}/{@code X-User-Role} headers, and treats
+ *   <li>Demo mode, which has to be enabled in the configuration, also accepts self-declared {@code X-User-Id}/{@code X-User-Role} headers, and treats
  *       {@code default-user} as both student and faculty. That separates users but does not authenticate them.</li>
  *   <li>With demo mode off, a token is required.</li>
  * </ul>
@@ -34,7 +34,7 @@ public class PrincipalResolver {
     private final TokenService tokenService;
     private final boolean demoMode;
 
-    public PrincipalResolver(TokenService tokenService, @Value("${edugraph.auth.demo-mode:true}") boolean demoMode) {
+    public PrincipalResolver(TokenService tokenService, @Value("${edugraph.auth.demo-mode:false}") boolean demoMode) {
         this.tokenService = tokenService;
         this.demoMode = demoMode;
     }
@@ -65,11 +65,11 @@ public class PrincipalResolver {
         }
         String claimedRole = trimToNull(request.getHeader(ROLE_HEADER));
         if (claimedRole != null) {
-            return new AuthPrincipal(userId, Set.of(parseRole(claimedRole)));
+            return new AuthPrincipal(userId, Set.of(parseRole(claimedRole)), claimedUser == null);
         }
         return new AuthPrincipal(userId, GraphMetricsService.DEFAULT_USER_ID.equals(userId)
                 ? EnumSet.allOf(Role.class)
-                : Set.of(Role.STUDENT));
+                : Set.of(Role.STUDENT), claimedUser == null);
     }
 
     static boolean isValidUserId(String userId) {

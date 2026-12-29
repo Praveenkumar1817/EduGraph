@@ -2,14 +2,13 @@ import json
 import logging
 import math
 import re
-import urllib.request
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.config import OLLAMA_URL, OLLAMA_MODEL
 from app.services.embedding_service import embedding_service
+from app.services.ollama_client import ollama_client
 
 logger = logging.getLogger(__name__)
 
@@ -172,32 +171,28 @@ def _generate_quiz_with_ollama(concept_name: str, chunks: List[ChunkInput]) -> L
         f"Sources:\n{context}"
     )
     try:
-        payload = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False}).encode("utf-8")
-        req = urllib.request.Request(OLLAMA_URL, data=payload, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            raw = data.get("response", "")
-            match = re.search(r"\[.*\]", raw, re.DOTALL)
-            if match:
-                arr = json.loads(match.group(0))
-                questions: List[MicroQuizQuestion] = []
-                for q in arr[:3]:
-                    opts = q.get("options") or []
-                    if len(opts) != 4:
-                        continue
-                    s_idx = max(0, min(len(chunks) - 1, int(q.get("sourceIndex", 1)) - 1))
-                    src = chunks[s_idx]
-                    questions.append(MicroQuizQuestion(
-                        question=str(q["question"]),
-                        options=[str(o) for o in opts],
-                        correctIndex=max(0, min(3, int(q.get("correctIndex", 0)))),
-                        explanation=str(q.get("explanation", f"Grounded in {src.resourceTitle}")),
-                        resourceId=src.resourceId,
-                        resourceTitle=src.resourceTitle,
-                        pageNumber=src.pageNumber
-                    ))
-                if len(questions) == 3:
-                    return questions
+        raw = ollama_client.generate(prompt, timeout=10)
+        match = re.search(r"\[.*\]", raw, re.DOTALL)
+        if match:
+            arr = json.loads(match.group(0))
+            questions: List[MicroQuizQuestion] = []
+            for q in arr[:3]:
+                opts = q.get("options") or []
+                if len(opts) != 4:
+                    continue
+                s_idx = max(0, min(len(chunks) - 1, int(q.get("sourceIndex", 1)) - 1))
+                src = chunks[s_idx]
+                questions.append(MicroQuizQuestion(
+                    question=str(q["question"]),
+                    options=[str(o) for o in opts],
+                    correctIndex=max(0, min(3, int(q.get("correctIndex", 0)))),
+                    explanation=str(q.get("explanation", f"Grounded in {src.resourceTitle}")),
+                    resourceId=src.resourceId,
+                    resourceTitle=src.resourceTitle,
+                    pageNumber=src.pageNumber
+                ))
+            if len(questions) == 3:
+                return questions
     except Exception:
         pass
     return []

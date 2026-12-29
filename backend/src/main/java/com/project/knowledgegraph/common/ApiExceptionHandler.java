@@ -1,6 +1,9 @@
-package com.project.knowledgegraph.intelligence.controller;
+package com.project.knowledgegraph.common;
 
-import com.project.knowledgegraph.common.ResourceNotFoundException;
+import com.project.knowledgegraph.auth.AuthException;
+import com.project.knowledgegraph.governance.controller.ExamGovernanceController;
+import com.project.knowledgegraph.intelligence.controller.AutonomousIntelligenceController;
+import com.project.knowledgegraph.learning.controller.LearningController;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -9,9 +12,10 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
 
-/** Another user's entity and a missing one both answer 404, so ids cannot be probed. */
-@RestControllerAdvice(assignableTypes = AutonomousIntelligenceController.class)
-public class IntelligenceExceptionHandler {
+/** Error responses of the guarded APIs. */
+@RestControllerAdvice(assignableTypes = {
+        AutonomousIntelligenceController.class, LearningController.class, ExamGovernanceController.class})
+public class ApiExceptionHandler {
 
     @ExceptionHandler(ResourceNotFoundException.class)
     ResponseEntity<Map<String, Object>> notFound(ResourceNotFoundException e) {
@@ -21,6 +25,16 @@ public class IntelligenceExceptionHandler {
     @ExceptionHandler({IllegalArgumentException.class, DateTimeParseException.class})
     ResponseEntity<Map<String, Object>> badRequest(RuntimeException e) {
         return body(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    ResponseEntity<Map<String, Object>> conflict(ConflictException e) {
+        return body(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    @ExceptionHandler(AuthException.class)
+    ResponseEntity<Map<String, Object>> denied(AuthException e) {
+        return body(e.status(), e.getMessage());
     }
 
     private static ResponseEntity<Map<String, Object>> body(HttpStatus status, String message) {

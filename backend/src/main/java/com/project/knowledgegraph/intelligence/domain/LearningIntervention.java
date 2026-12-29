@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.intelligence.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
@@ -45,6 +46,11 @@ public class LearningIntervention {
     @Column(columnDefinition = "TEXT")
     private String citationsJson;
 
+    /** Answer key of the follow-up assessment; null for rows created before it was recorded. */
+    @JsonIgnore
+    @Column(columnDefinition = "TEXT")
+    private String answerKeyJson;
+
     @Column(nullable = false)
     private double baselineMastery = 0.20;
 
@@ -81,6 +87,8 @@ public class LearningIntervention {
     public void setContentSummary(String contentSummary) { this.contentSummary = contentSummary; }
     public String getCitationsJson() { return citationsJson; }
     public void setCitationsJson(String citationsJson) { this.citationsJson = citationsJson; }
+    public String getAnswerKeyJson() { return answerKeyJson; }
+    public void setAnswerKeyJson(String answerKeyJson) { this.answerKeyJson = answerKeyJson; }
     public double getBaselineMastery() { return baselineMastery; }
     public void setBaselineMastery(double baselineMastery) { this.baselineMastery = baselineMastery; }
     public double getBaselineRetrievability() { return baselineRetrievability; }
