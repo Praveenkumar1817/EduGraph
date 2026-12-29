@@ -7,7 +7,7 @@ import java.util.UUID;
 @Entity
 @Table(name = "learning_workflows", indexes = {
         @Index(name = "idx_workflows_user", columnList = "userId,currentState"),
-        @Index(name = "idx_workflows_idemp", columnList = "idempotencyKey", unique = true)
+        @Index(name = "idx_workflows_user_idemp", columnList = "userId,idempotencyKey", unique = true)
 })
 public class LearningWorkflow {
 
@@ -27,7 +27,7 @@ public class LearningWorkflow {
     @Column(nullable = false, length = 40)
     private String currentState = "CREATED";
 
-    @Column(unique = true, length = 128)
+    @Column(length = 128)
     private String idempotencyKey;
 
     @Column(nullable = false)

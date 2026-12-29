@@ -210,10 +210,10 @@ public class CognitiveStateService {
                     s.channelSource = $obsType,
                     s.upstreamDiagnosticFlag = CASE WHEN $isFailure THEN s.upstreamDiagnosticFlag ELSE false END
                 WITH c
-                FOREACH (_ IN CASE WHEN $legacyStatus IS NOT NULL THEN [1] ELSE [] END |
+                FOREACH (_ IN CASE WHEN $mirrorLegacy AND $legacyStatus IS NOT NULL THEN [1] ELSE [] END |
                     SET c.masteryStatus = $legacyStatus
                 )
-                FOREACH (_ IN CASE WHEN $legacyStatus IS NULL THEN [1] ELSE [] END |
+                FOREACH (_ IN CASE WHEN $mirrorLegacy AND $legacyStatus IS NULL THEN [1] ELSE [] END |
                     REMOVE c.masteryStatus
                 )
                 """)
@@ -227,6 +227,8 @@ public class CognitiveStateService {
                 .bind(obs).to("obsType")
                 .bind(isFailure).to("isFailure")
                 .bind(legacyStatus).to("legacyStatus")
+                // Concept.masteryStatus is shared by all users, so only the default user may mirror into it
+                .bind(GraphMetricsService.DEFAULT_USER_ID.equals(uid)).to("mirrorLegacy")
                 .run();
 
         // 3. Propagate upstream diagnostic flag along 1..2 hop prerequisite ancestors on failure

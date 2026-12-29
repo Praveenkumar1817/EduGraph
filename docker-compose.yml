@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16
@@ -11,7 +9,8 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Volume is named per major version: a data directory created by postgres:15 cannot be opened by postgres:16.
+      - postgres16_data:/var/lib/postgresql/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-knowledge_graph}"]
@@ -37,5 +36,5 @@ services:
       retries: 5
 
 volumes:
-  postgres_data:
+  postgres16_data:
   neo4j_data:

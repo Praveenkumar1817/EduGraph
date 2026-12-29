@@ -28,8 +28,8 @@ public class GapDiagnosisService {
                 RETURN c.id AS id,
                        c.name AS name,
                        coalesce(c.domain, 'General') AS domain,
-                       coalesce(s.pMastery, CASE WHEN c.masteryStatus = 'MASTERED' THEN 0.90 WHEN c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
-                       coalesce(s.stability, CASE WHEN c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
+                       coalesce(s.pMastery, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 0.90 WHEN $uid = 'default-user' AND c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
+                       coalesce(s.stability, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
                        s.lastReviewedAt AS lastReviewedAt,
                        coalesce(s.lapses, 0) AS lapses
                 """)
@@ -63,8 +63,8 @@ public class GapDiagnosisService {
                        coalesce(anc.estimatedMinutes, 10) AS estimatedMinutes,
                        hopDistance,
                        count(DISTINCT r) AS resourceCount,
-                       coalesce(s.pMastery, CASE WHEN anc.masteryStatus = 'MASTERED' THEN 0.90 WHEN anc.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
-                       coalesce(s.stability, CASE WHEN anc.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
+                       coalesce(s.pMastery, CASE WHEN $uid = 'default-user' AND anc.masteryStatus = 'MASTERED' THEN 0.90 WHEN $uid = 'default-user' AND anc.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
+                       coalesce(s.stability, CASE WHEN $uid = 'default-user' AND anc.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
                        s.lastReviewedAt AS lastReviewedAt
                 """)
                 .bind(conceptId).to("cid")
@@ -152,7 +152,7 @@ public class GapDiagnosisService {
                 MATCH (pre:Concept)-[:PREREQUISITE_OF]->(c:Concept)
                 OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c)
                 WITH DISTINCT c,
-                     coalesce(s.pMastery, CASE WHEN c.masteryStatus = 'MASTERED' THEN 0.90 WHEN c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pm
+                     coalesce(s.pMastery, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 0.90 WHEN $uid = 'default-user' AND c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pm
                 WHERE pm < 0.80
                 RETURN c.id AS id
                 ORDER BY pm ASC

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
-import { Search, Plus, Filter, Edit, Trash, FileText, Video, Book, FileCode, Library, ChevronRight, X, UploadCloud, Folder, Globe, Download } from 'lucide-react';
+import { Search, Plus, Filter, Trash, FileText, Video, Book, FileCode, Library, ChevronRight, X, UploadCloud, Folder, Globe, Download } from 'lucide-react';
 
 export default function ResourceManagement() {
   const [resources, setResources] = useState<any[]>([]);

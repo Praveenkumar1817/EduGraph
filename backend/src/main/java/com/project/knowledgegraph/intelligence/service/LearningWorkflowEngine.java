@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.intelligence.service;
 
+import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.intelligence.domain.*;
 import com.project.knowledgegraph.intelligence.repository.*;
 import com.project.knowledgegraph.learning.service.GapDiagnosisService;
@@ -56,7 +57,7 @@ public class LearningWorkflowEngine {
             String idempotencyKey) {
 
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            Optional<LearningWorkflow> existing = workflowRepo.findByIdempotencyKey(idempotencyKey.trim());
+            Optional<LearningWorkflow> existing = workflowRepo.findByUserIdAndIdempotencyKey(userId, idempotencyKey.trim());
             if (existing.isPresent()) {
                 return getWorkflowView(existing.get());
             }
@@ -118,7 +119,7 @@ public class LearningWorkflowEngine {
     @Transactional
     public Map<String, Object> approveAndStartSession(String workflowId, String userId) {
         LearningWorkflow wf = workflowRepo.findByIdAndUserId(workflowId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Workflow not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
 
         if (!"AWAITING_APPROVAL".equals(wf.getCurrentState()) && !"PAUSED".equals(wf.getCurrentState())) {
             return getWorkflowView(wf);
@@ -140,7 +141,7 @@ public class LearningWorkflowEngine {
             String interventionId,
             double score) {
         LearningWorkflow wf = workflowRepo.findByIdAndUserId(workflowId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Workflow not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
 
         wf.setCurrentState("EVALUATING");
         workflowRepo.save(wf);
@@ -204,7 +205,7 @@ public class LearningWorkflowEngine {
     @Transactional
     public Map<String, Object> transitionControl(String workflowId, String userId, String action) {
         LearningWorkflow wf = workflowRepo.findByIdAndUserId(workflowId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Workflow not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
         switch (action.toUpperCase(Locale.ROOT)) {
             case "PAUSE" -> wf.setCurrentState("PAUSED");
             case "CANCEL" -> wf.setCurrentState("CANCELLED");
@@ -217,6 +218,11 @@ public class LearningWorkflowEngine {
         }
         wf = workflowRepo.save(wf);
         return getWorkflowView(wf);
+    }
+
+    public void requireOwnedWorkflow(String workflowId, String userId) {
+        workflowRepo.findByIdAndUserId(workflowId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Workflow not found"));
     }
 
     public List<Map<String, Object>> listWorkflows(String userId) {

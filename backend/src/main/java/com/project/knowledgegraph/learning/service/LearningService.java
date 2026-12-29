@@ -45,7 +45,8 @@ public class LearningService {
                 neo4jClient.query("""
                         MATCH (target:Concept {id: $targetId})
                         OPTIONAL MATCH (prereq:Concept)-[:PREREQUISITE_OF*1..6]->(target)
-                        WITH collect(DISTINCT prereq) + [target] AS nodeList
+                        WITH target, collect(DISTINCT prereq) AS prereqs
+                        WITH prereqs + [target] AS nodeList
                         UNWIND nodeList AS c
                         WITH DISTINCT c
                         WHERE c IS NOT NULL

@@ -462,6 +462,8 @@ class EmbeddingService:
             }
             for i, p in enumerate(passages[:5], start=1)
         ]
+        llm_answer = self._synthesize_with_ollama(query, numbered_for_llm)
+
         # Extractive grounded answer (100% verbatim from sources, zero hallucination)
         key_points = [f"{s['sentence']} [{s['index']}]" for s in selected]
         direct_answer = key_points[0] if key_points else ""

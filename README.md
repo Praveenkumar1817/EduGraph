@@ -57,6 +57,26 @@ npm run dev
 ```
 *The frontend runs on `http://localhost:5173`.*
 
+### 6. Authentication (optional)
+By default the app runs in **demo mode**: no login, and requests act as `default-user` with both student and faculty access. An `X-User-Id` header selects another student. Demo mode separates users but does not authenticate them.
+
+To require signed tokens on `/api/intelligence/**` (role `STUDENT`) and `/api/governance/**` (role `FACULTY`), start the backend with:
+
+| Variable | Purpose |
+|---|---|
+| `EDUGRAPH_AUTH_DEMO_MODE=false` | Reject requests without a valid token |
+| `EDUGRAPH_AUTH_TOKEN_SECRET` | Signing secret, at least 32 bytes (required) |
+| `EDUGRAPH_AUTH_ISSUER_KEY` | Enables `POST /api/auth/token` for callers sending it as `X-Issuer-Key` |
+
+Request a token with `{"userId": "alice", "role": "STUDENT"}` and send it as `Authorization: Bearer <token>`. The frontend sends the token stored in `localStorage["edugraph.token"]`.
+
+### 7. Tests
+```bash
+cd backend
+./mvnw test                                  # unit tests, no services needed
+./mvnw test -Dtest=DbmsExamWorkflowE2EIT     # needs Docker, the AI service (8000) and the backend (8081) running
+```
+
 ---
 
 ## ?? Features

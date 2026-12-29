@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.intelligence.service;
 
+import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.intelligence.domain.InterventionOutcome;
 import com.project.knowledgegraph.intelligence.domain.LearningIntervention;
 import com.project.knowledgegraph.intelligence.repository.InterventionOutcomeRepository;
@@ -56,7 +57,7 @@ public class ProgressEvaluationEngine {
     @Transactional
     public Map<String, Object> evaluateIntervention(String interventionId, String userId, double assessmentScore) {
         LearningIntervention intervention = interventionRepo.findByIdAndUserId(interventionId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Intervention not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Intervention not found"));
 
         ConceptStateDto postState = cognitiveStateService.updateFromObservation(
                 userId,

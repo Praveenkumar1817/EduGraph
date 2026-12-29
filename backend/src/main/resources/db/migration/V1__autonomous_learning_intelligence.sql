@@ -63,13 +63,14 @@ CREATE TABLE IF NOT EXISTS learning_workflows (
     goal_id VARCHAR(64) NOT NULL,
     plan_id VARCHAR(64),
     current_state VARCHAR(40) NOT NULL DEFAULT 'CREATED',
-    idempotency_key VARCHAR(128) UNIQUE,
+    idempotency_key VARCHAR(128),
     retry_count INT NOT NULL DEFAULT 0,
     last_error TEXT,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_workflows_user ON learning_workflows(user_id, current_state);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflows_user_idemp ON learning_workflows(user_id, idempotency_key);
 
 CREATE TABLE IF NOT EXISTS workflow_step_executions (
     id VARCHAR(64) PRIMARY KEY,

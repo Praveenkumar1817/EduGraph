@@ -26,7 +26,7 @@ export default function IntelligencePage() {
 
   // New Goal Workflow form
   const [goalTitle, setGoalTitle] = useState('Prepare for DBMS Examination');
-  const [goalDomain, setGoalDomain] = useState('Database');
+  const [goalDomain, setGoalDomain] = useState('DBMS');
   const [dailyMinutes, setDailyMinutes] = useState(120);
   const [horizonDays, setHorizonDays] = useState(7);
   const [submitting, setSubmitting] = useState(false);
@@ -361,7 +361,7 @@ export default function IntelligencePage() {
                   type="text"
                   value={goalDomain}
                   onChange={(e) => setGoalDomain(e.target.value)}
-                  placeholder="Database or ALL"
+                  placeholder="DBMS or ALL"
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
                 />
               </div>

@@ -1,4 +1,3 @@
-import React from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { Network, FileText, Database, Server, Cpu, Code2, Zap } from 'lucide-react';
 

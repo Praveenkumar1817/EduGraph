@@ -87,7 +87,7 @@ public class RecommendationEngineService {
                 OPTIONAL MATCH (c)-[:PREREQUISITE_OF|RELATED_TO]-(nbr:Concept)
                 WITH c, s,
                      count(DISTINCT r) AS resourceCount,
-                     collect(DISTINCT {id: pre.id, name: pre.name, mastery: coalesce(ps.pMastery, CASE WHEN pre.masteryStatus = 'MASTERED' THEN 0.90 ELSE 0.20 END), hasRes: (:Resource)-[:COVERS]->(pre)}) AS prereqs,
+                     collect(DISTINCT {id: pre.id, name: pre.name, mastery: coalesce(ps.pMastery, CASE WHEN pre.masteryStatus = 'MASTERED' THEN 0.90 ELSE 0.20 END), hasRes: EXISTS { (:Resource)-[:COVERS]->(pre) }}) AS prereqs,
                      collect(DISTINCT nbr.id) AS neighborIds
                 RETURN c.id AS id,
                        c.name AS name,

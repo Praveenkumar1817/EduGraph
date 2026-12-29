@@ -8,6 +8,6 @@ import java.util.Optional;
 
 public interface LearningWorkflowRepository extends JpaRepository<LearningWorkflow, String> {
     List<LearningWorkflow> findByUserIdOrderByUpdatedAtDesc(String userId);
-    Optional<LearningWorkflow> findByIdempotencyKey(String idempotencyKey);
+    Optional<LearningWorkflow> findByUserIdAndIdempotencyKey(String userId, String idempotencyKey);
     Optional<LearningWorkflow> findByIdAndUserId(String id, String userId);
 }

@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.intelligence.service;
 
+import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.intelligence.domain.LearningGoal;
 import com.project.knowledgegraph.intelligence.domain.LearningPlan;
 import com.project.knowledgegraph.intelligence.domain.LearningPlanItem;
@@ -66,18 +67,18 @@ public class GoalAndPlanningEngine {
     @Transactional
     public Map<String, Object> approvePlan(String planId, String userId) {
         LearningPlan plan = planRepo.findByIdAndUserId(planId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Plan not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Plan not found"));
         plan.setStatus("APPROVED");
         plan = planRepo.save(plan);
         LearningGoal goal = goalRepo.findByIdAndUserId(plan.getGoalId(), userId)
-                .orElseThrow(() -> new IllegalArgumentException("Goal not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Goal not found"));
         return assembleGoalView(goal, plan);
     }
 
     @Transactional
     public Map<String, Object> replanGoal(String goalId, String userId, String reason) {
         LearningGoal goal = goalRepo.findByIdAndUserId(goalId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Goal not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Goal not found"));
 
         Optional<LearningPlan> prevOpt = planRepo.findFirstByGoalIdOrderByVersionDesc(goalId);
         Set<String> completedConceptIds = new HashSet<>();
@@ -112,6 +113,13 @@ public class GoalAndPlanningEngine {
             itemRepo.save(item);
             refreshGoalProgress(item.getPlanId());
         });
+    }
+
+    /** Rejects plan items that belong to another user (or do not exist) with the same 404. */
+    public void requireOwnedPlanItem(String planItemId, String userId) {
+        itemRepo.findById(planItemId)
+                .flatMap(item -> planRepo.findByIdAndUserId(item.getPlanId(), userId))
+                .orElseThrow(() -> new ResourceNotFoundException("Plan item not found"));
     }
 
     private void refreshGoalProgress(String planId) {
@@ -149,7 +157,7 @@ public class GoalAndPlanningEngine {
                        coalesce(c.estimatedMinutes, 15) AS estimatedMinutes,
                        coalesce(c.downstreamUnlockCount, 0) AS unlockCount,
                        topoDepth,
-                       coalesce(s.pMastery, CASE WHEN c.masteryStatus = 'MASTERED' THEN 0.90 ELSE 0.20 END) AS pMastery,
+                       coalesce(s.pMastery, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 0.90 ELSE 0.20 END) AS pMastery,
                        coalesce(s.stability, 1.0) AS stability,
                        s.lastReviewedAt AS lastReviewedAt
                 ORDER BY topoDepth ASC, unlockCount DESC, c.name ASC

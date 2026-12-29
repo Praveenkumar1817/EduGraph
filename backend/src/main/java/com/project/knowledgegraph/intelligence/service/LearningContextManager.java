@@ -73,19 +73,19 @@ public class LearningContextManager {
                      collect(DISTINCT {
                          id: pre.id,
                          name: pre.name,
-                         mastery: coalesce(ps.pMastery, CASE WHEN pre.masteryStatus = 'MASTERED' THEN 0.90 ELSE 0.20 END)
+                         mastery: coalesce(ps.pMastery, CASE WHEN $uid = 'default-user' AND pre.masteryStatus = 'MASTERED' THEN 0.90 ELSE 0.20 END)
                      }) AS prereqs
                 RETURN c.id AS id,
                        c.name AS name,
                        coalesce(c.domain, 'General') AS domain,
                        coalesce(c.estimatedMinutes, 10) AS estimatedMinutes,
                        coalesce(c.downstreamUnlockCount, 0) AS downstreamUnlockCount,
-                       coalesce(s.pMastery, CASE WHEN c.masteryStatus = 'MASTERED' THEN 0.90 WHEN c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
-                       coalesce(s.stability, CASE WHEN c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
+                       coalesce(s.pMastery, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 0.90 WHEN $uid = 'default-user' AND c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
+                       coalesce(s.stability, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
                        coalesce(s.lapses, 0) AS lapses,
                        s.lastReviewedAt AS lastReviewedAt,
                        s.channelSource AS channelSource,
-                       c.masteryStatus AS legacyStatus,
+                       CASE WHEN $uid = 'default-user' THEN c.masteryStatus END AS legacyStatus,
                        coalesce(s.upstreamDiagnosticFlag, false) AS upstreamDiagnosticFlag,
                        resourceCount,
                        prereqs

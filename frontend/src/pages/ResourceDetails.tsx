@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import axios from 'axios';
-import { ArrowLeft, BookOpen, Layers, Link as LinkIcon, FileText, Calendar, User, ExternalLink, Network, ChevronRight } from 'lucide-react';
+import { ArrowLeft, BookOpen, Layers, FileText, Calendar, User, ExternalLink, Network, ChevronRight } from 'lucide-react';
 
 export default function ResourceDetails() {
   const { id } = useParams();

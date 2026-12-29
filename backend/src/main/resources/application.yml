@@ -27,6 +27,16 @@ spring:
       username: ${NEO4J_USERNAME:neo4j}
       password: ${NEO4J_PASSWORD:password}
 
+edugraph:
+  auth:
+    # Demo mode accepts self-declared X-User-Id / X-User-Role headers and falls back to default-user.
+    # Turn it off to require a signed Bearer token on /api/governance/** and /api/intelligence/**.
+    demo-mode: ${EDUGRAPH_AUTH_DEMO_MODE:true}
+    token-secret: ${EDUGRAPH_AUTH_TOKEN_SECRET:}
+    token-ttl: ${EDUGRAPH_AUTH_TOKEN_TTL:12h}
+    # Enables POST /api/auth/token for callers presenting this key in X-Issuer-Key.
+    issuer-key: ${EDUGRAPH_AUTH_ISSUER_KEY:}
+
 management:
   endpoints:
     web:

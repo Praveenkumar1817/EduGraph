@@ -1,15 +1,24 @@
-import React from 'react';
+import { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, NavLink, Link, useLocation } from 'react-router-dom';
-import StudentHub from './pages/StudentHub';
-import GraphPage from './pages/GraphPage';
-import ResourceManagement from './pages/ResourceManagement';
-import ResourceDetails from './pages/ResourceDetails';
-import InsightsPage from './pages/InsightsPage';
-import LearningPage from './pages/LearningPage';
-import GovernanceStudio from './pages/GovernanceStudio';
-import CurriculumPage from './pages/CurriculumPage';
-import IntelligencePage from './pages/IntelligencePage';
-import { Network, FileText, Sparkles, ShieldCheck, Compass, GraduationCap, BookOpen, Layers, Brain } from 'lucide-react';
+import { ArrowLeftRight, Network, FileText, Sparkles, ShieldCheck, Compass, GraduationCap, BookOpen, Layers, Brain, Loader2 } from 'lucide-react';
+
+const StudentHub = lazy(() => import('./pages/StudentHub'));
+const GraphPage = lazy(() => import('./pages/GraphPage'));
+const ResourceManagement = lazy(() => import('./pages/ResourceManagement'));
+const ResourceDetails = lazy(() => import('./pages/ResourceDetails'));
+const InsightsPage = lazy(() => import('./pages/InsightsPage'));
+const LearningPage = lazy(() => import('./pages/LearningPage'));
+const GovernanceStudio = lazy(() => import('./pages/GovernanceStudio'));
+const CurriculumPage = lazy(() => import('./pages/CurriculumPage'));
+const IntelligencePage = lazy(() => import('./pages/IntelligencePage'));
+
+function PageLoader() {
+  return (
+    <div role="status" aria-label="Loading page" className="flex h-full items-center justify-center">
+      <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
+    </div>
+  );
+}
 
 function AppShell() {
   const location = useLocation();
@@ -86,17 +95,19 @@ function AppShell() {
       </header>
 
       <main className="flex-1 overflow-hidden relative">
-        <Routes>
-          <Route path="/" element={<StudentHub />} />
-          <Route path="/resources" element={<ResourceManagement />} />
-          <Route path="/resources/:id" element={<ResourceDetails />} />
-          <Route path="/learn" element={<LearningPage />} />
-          <Route path="/curriculum" element={<CurriculumPage />} />
-          <Route path="/intelligence" element={<IntelligencePage />} />
-          <Route path="/graph" element={<GraphPage />} />
-          <Route path="/insights" element={<InsightsPage />} />
-          <Route path="/governance" element={<GovernanceStudio />} />
-        </Routes>
+        <Suspense fallback={<PageLoader />}>
+          <Routes>
+            <Route path="/" element={<StudentHub />} />
+            <Route path="/resources" element={<ResourceManagement />} />
+            <Route path="/resources/:id" element={<ResourceDetails />} />
+            <Route path="/learn" element={<LearningPage />} />
+            <Route path="/curriculum" element={<CurriculumPage />} />
+            <Route path="/intelligence" element={<IntelligencePage />} />
+            <Route path="/graph" element={<GraphPage />} />
+            <Route path="/insights" element={<InsightsPage />} />
+            <Route path="/governance" element={<GovernanceStudio />} />
+          </Routes>
+        </Suspense>
       </main>
     </div>
   );

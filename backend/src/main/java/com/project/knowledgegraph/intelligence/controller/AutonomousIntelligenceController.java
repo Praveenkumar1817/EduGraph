@@ -144,8 +144,11 @@ public class AutonomousIntelligenceController {
     public Map<String, Object> executeIntervention(
             @RequestHeader(value = "X-User-Id", required = false) String userId,
             @RequestBody Map<String, String> payload) {
+        String uid = userResolver.resolveUserId(userId);
+        if (payload.get("workflowId") != null) workflowEngine.requireOwnedWorkflow(payload.get("workflowId"), uid);
+        if (payload.get("planItemId") != null) planningEngine.requireOwnedPlanItem(payload.get("planItemId"), uid);
         return interventionEngine.executeIntervention(
-                userResolver.resolveUserId(userId),
+                uid,
                 payload.get("conceptId"),
                 payload.get("interventionType"),
                 payload.get("workflowId"),

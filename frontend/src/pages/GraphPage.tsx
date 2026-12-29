@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, type MouseEvent } from 'react';
 import {
   ReactFlow,
   Controls,
@@ -7,15 +7,16 @@ import {
   Panel,
   useNodesState,
   useEdgesState,
-  addEdge,
-  MarkerType
+  MarkerType,
+  type Edge,
+  type Node
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import axios from 'axios';
 import dagre from 'dagre';
 import { Link } from 'react-router-dom';
 import CustomNode from '../components/CustomNode';
-import { Layers, X, BookOpen, ExternalLink, Network, FileText, LayoutDashboard } from 'lucide-react';
+import { Layers, X, BookOpen, Network, FileText, LayoutDashboard } from 'lucide-react';
 
 const dagreGraph = new dagre.graphlib.Graph();
 dagreGraph.setDefaultEdgeLabel(() => ({}));
@@ -51,13 +52,11 @@ const getLayoutedElements = (nodes: any[], edges: any[], direction = 'TB') => {
 };
 
 export default function GraphPage() {
-  const [nodes, setNodes, onNodesChange] = useNodesState([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedConcept, setSelectedConcept] = useState<any>(null);
   const [filterDomain, setFilterDomain] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [allConcepts, setAllConcepts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
 
   const nodeTypes = useMemo(() => ({ custom: CustomNode }), []);
 
@@ -69,7 +68,6 @@ export default function GraphPage() {
 
   const fetchConcepts = async () => {
     try {
-      setLoading(true);
       const [res, analysisRes] = await Promise.all([
         axios.get('/api/concepts'),
         axios.get('/api/analysis/overview').catch(() => ({ data: { concepts: [] } }))
@@ -89,7 +87,6 @@ export default function GraphPage() {
         data = data.filter((c: any) => c.name.toLowerCase().includes(searchQuery.toLowerCase()));
       }
 
-      setAllConcepts(data);
 
       const initialNodes = data.map((c: any) => ({
         id: c.id,
@@ -126,12 +123,10 @@ export default function GraphPage() {
       setEdges(layoutedEdges);
     } catch (err) {
       console.error(err);
-    } finally {
-      setLoading(false);
     }
   };
 
-  const onNodeClick = async (event: React.MouseEvent, node: any) => {
+  const onNodeClick = async (_event: MouseEvent, node: any) => {
     if (node.data.type === 'Concept') {
       try {
         const response = await axios.get(`/api/concepts/${node.id}/graph`);
@@ -164,7 +159,7 @@ export default function GraphPage() {
         <Background color="#1e293b" gap={20} size={1.5} />
         <Controls className="bg-slate-900 border-slate-800 fill-slate-300" />
         <MiniMap 
-          nodeColor={(n) => '#6366f1'} 
+          nodeColor="#6366f1" 
           maskColor="rgba(2, 6, 23, 0.8)" 
           className="bg-slate-900 border border-slate-800 rounded-lg" 
         />
