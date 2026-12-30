@@ -95,6 +95,12 @@ def test_rerank_returns_the_requested_number(api):
     assert len({r["id"] for r in body["recommendations"]}) == 2
 
 
+def test_rerank_keeps_what_it_does_not_use(api):
+    candidate = {"id": "1", "name": "Paging", "matchPercent": 73, "difficulty": None, "resourceCount": 2}
+    body = api.post("/api/recommendations/rerank", json={"candidates": [candidate]}).json()
+    assert candidate.items() <= body["recommendations"][0].items()
+
+
 def test_wrong_explanation_scores_below_a_right_one(api):
     def score(text):
         body = {**QUIZ, "explanation": text}

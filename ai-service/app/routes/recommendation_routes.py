@@ -5,7 +5,7 @@ import re
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.embedding_service import embedding_service
 from app.services.ollama_client import ollama_client
@@ -19,6 +19,9 @@ router = APIRouter(
 
 
 class CandidateItem(BaseModel):
+    # Reranking only changes the order: whatever else the backend sends about a candidate goes back with it
+    model_config = ConfigDict(extra="allow")
+
     id: str
     name: str
     domain: str = "General"

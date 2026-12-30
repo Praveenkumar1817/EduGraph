@@ -16,3 +16,6 @@ export function installAuthToken() {
     return config;
   });
 }
+
+/** Whether the token decides who the user is. */
+export const hasToken = () => Boolean(localStorage.getItem(TOKEN_KEY));

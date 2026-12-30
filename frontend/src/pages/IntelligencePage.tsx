@@ -2,19 +2,31 @@ import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import FeynmanPanel from '../components/FeynmanPanel';
 import MisconceptionPanel from '../components/MisconceptionPanel';
+import WorkflowPlan from '../components/WorkflowPlan';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { HeaderActions, useShellLearner } from '../components/shell';
 import {
-  Brain,
-  Target,
-  Play,
-  CheckCircle2,
-  RefreshCw,
-  Pause,
-  XCircle,
-  Sparkles,
-  History,
-  Database,
-  AlertTriangle
-} from 'lucide-react';
+  Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Skeleton, Spinner, StatusBadge, toneOf,
+} from '../components/kit';
+import { CircleAlert, ClipboardCheck, Play, Plus, RefreshCw, Sparkles, Target } from 'lucide-react';
+
+const KNOWLEDGE_STATES = [
+  { key: 'MASTERED', label: 'Mastered', bar: 'bg-ok' },
+  { key: 'DEVELOPING', label: 'Developing', bar: 'bg-warn' },
+  { key: 'NEEDS_ATTENTION', label: 'Needs attention', bar: 'bg-warn' },
+  { key: 'AT_RISK', label: 'At risk', bar: 'bg-risk' },
+  { key: 'INSUFFICIENT_EVIDENCE', label: 'Not enough evidence', bar: 'bg-none-bar' },
+];
+
+/** A list of past records in a card */
+function HistoryCard({ title, items, empty, render }: { title: string; items: any[]; empty: string; render: (item: any) => React.ReactNode }) {
+  return (
+    <Card title={<>{title} <Count>{items.length}</Count></>}>
+      {items.length === 0 ? <p className="text-[13px] text-ink-2">{empty}</p>
+        : <ul className="-my-2.5 max-h-80 divide-y overflow-y-auto text-[13px] leading-relaxed">{items.slice(0, 6).map(render)}</ul>}
+    </Card>
+  );
+}
 
 export default function IntelligencePage() {
   const [userId, setUserId] = useState<string>('default-user');
@@ -32,6 +44,7 @@ export default function IntelligencePage() {
   const [dailyMinutes, setDailyMinutes] = useState(120);
   const [horizonDays, setHorizonDays] = useState(7);
   const [submitting, setSubmitting] = useState(false);
+  const [creatingGoal, setCreatingGoal] = useState(false);
 
   // Active intervention session
   const [activeSession, setActiveSession] = useState<any>(null);
@@ -39,12 +52,16 @@ export default function IntelligencePage() {
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [lastEvaluation, setLastEvaluation] = useState<any>(null);
   const [explaining, setExplaining] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
   const sessionRef = useRef<HTMLDivElement>(null);
   const sessionId = activeSession?.intervention?.id;
 
   const headers = { 'X-User-Id': userId };
   // An answer can arrive after the learner was switched, and must not show one learner's data to another
   const currentUser = useRef(userId);
+  useShellLearner(userId);
 
   const loadAll = async () => {
     setLoading(true);
@@ -64,8 +81,10 @@ export default function IntelligencePage() {
       setInterventions(intRes.data || []);
       setMemories(memRes.data || []);
       setDiagnoses(diagRes.data || []);
+      setLoadFailed(false);
     } catch (err) {
       console.error(err);
+      if (currentUser.current === userId) setLoadFailed(true);
     } finally {
       if (currentUser.current === userId) setLoading(false);
     }
@@ -84,6 +103,7 @@ export default function IntelligencePage() {
   const handleStartWorkflow = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
+    setActionError(null);
     try {
       const targetDate = new Date(Date.now() + horizonDays * 86400000).toISOString().slice(0, 10);
       await axios.post('/api/intelligence/workflows/start', {
@@ -92,15 +112,18 @@ export default function IntelligencePage() {
         dailyStudyMinutes: dailyMinutes,
         targetDate
       }, { headers });
+      setCreatingGoal(false);
       await loadAll();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'The plan could not be made. Please try again.'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleApproveWorkflow = async (wfId: string) => {
+    setActionError(null);
     try {
       const res = await axios.post(`/api/intelligence/workflows/${wfId}/approve`, {}, { headers });
       if (res.data?.activeSession) {
@@ -112,10 +135,12 @@ export default function IntelligencePage() {
       await loadAll();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'The plan could not be changed. Please try again.'));
     }
   };
 
   const handleWorkflowControl = async (wfId: string, action: string) => {
+    setActionError(null);
     try {
       const res = await axios.post(`/api/intelligence/workflows/${wfId}/${action}`, {}, { headers });
       if (res.data?.activeSession) {
@@ -126,20 +151,25 @@ export default function IntelligencePage() {
       await loadAll();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'The plan could not be changed. Please try again.'));
     }
   };
 
   const handleReplanGoal = async (goalId: string) => {
+    setActionError(null);
     try {
       await axios.post(`/api/intelligence/goals/${goalId}/replan`, { reason: 'User requested incremental replan' }, { headers });
       await loadAll();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'The plan could not be changed. Please try again.'));
     }
   };
 
   const handleExecuteStrategyAction = async (bestAction: any) => {
     if (!bestAction) return;
+    setStarting(true);
+    setActionError(null);
     try {
       const res = await axios.post('/api/intelligence/interventions/execute', {
         conceptId: bestAction.conceptId,
@@ -153,6 +183,9 @@ export default function IntelligencePage() {
       await loadAll();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'The session could not be started. Please try again.'));
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -163,6 +196,7 @@ export default function IntelligencePage() {
       ? { answers: questions.map((_: any, idx: number) => quizAnswers[idx] ?? null) }
       : { score: 0.75 };
 
+    setActionError(null);
     try {
       if (activeWorkflowId) {
         const res = await axios.post(`/api/intelligence/workflows/${activeWorkflowId}/assess`, {
@@ -180,408 +214,253 @@ export default function IntelligencePage() {
       await loadAll();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'Your answers could not be evaluated. They are still here; please try again.'));
     }
   };
 
   const stateCounts = context?.stateCounts || {};
   const bestAction = strategy?.bestAction;
 
+  // "Start Session" on another page leads here. The request is taken out of the history, so that going back does not repeat it.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const requested = (location.state as { startSession?: { conceptId: string } } | null)?.startSession;
+  const handled = useRef<unknown>(null);
+  useEffect(() => {
+    if (!requested || handled.current === requested) return;
+    handled.current = requested;
+    navigate('.', { replace: true, state: null });
+    handleExecuteStrategyAction({ conceptId: requested.conceptId, selectedAction: 'TARGETED_EXPLANATION' });
+  }, [requested]);
+
+  const session = activeSession?.intervention;
+  const questions: any[] = activeSession?.assessment?.questions || [];
+  const goalOf = (id: string) => (context?.goals || []).find((g: any) => g.id === id);
+  const reasons = bestAction && [
+    ['Why this action', bestAction.whyThisAction], ['Why now', bestAction.whyNow],
+    ['Evidence', bestAction.supportingEvidence], ['What it brings', bestAction.expectedBenefit],
+  ];
+
+  const learnerSelect = (
+    <select
+      aria-label="Learner"
+      value={userId}
+      onChange={(e) => {
+        setUserId(e.target.value);
+        setActiveSession(null); // it belongs to the previous learner
+        setLastEvaluation(null);
+        setActionError(null);
+      }}
+      className="field !h-[34px]"
+    >
+      <option value="default-user">default-user</option>
+      <option value="student-a">student-a</option>
+      <option value="student-b">student-b</option>
+    </select>
+  );
+
   return (
-    <div className="p-6 md:p-8 h-full overflow-y-auto bg-slate-950 text-slate-200">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header & Multi-User Switcher */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-5">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold text-white flex items-center gap-2.5">
-              <Brain className="w-7 h-7 text-indigo-400" />
-              Autonomous Learning Intelligence
-            </h1>
-            <p className="text-sm text-slate-400 mt-1">
-              Closed-loop learning orchestration: Observe → Understand → Diagnose → Plan → Execute → Evaluate → Adapt.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <select
-              value={userId}
-              onChange={(e) => {
-                setUserId(e.target.value);
-                setActiveSession(null); // it belongs to the previous learner
-                setLastEvaluation(null);
-              }}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
-            >
-              <option value="default-user">Learner: default-user</option>
-              <option value="student-a">Learner: student-a</option>
-              <option value="student-b">Learner: student-b</option>
-            </select>
-            <button
-              onClick={loadAll}
-              className="p-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white"
-              title="Refresh intelligence state"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
+    <Page>
+      <HeaderActions>
+        <div className="w-36 max-md:hidden">{learnerSelect}</div>
+        <button onClick={loadAll} aria-label="Refresh" title="Refresh" className="btn-secondary btn-icon max-sm:hidden"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+        <button onClick={() => { setActionError(null); setCreatingGoal(true); }} aria-label="New goal" className="btn-primary"><Plus className="h-4 w-4" /><span className="max-sm:hidden">New goal</span></button>
+      </HeaderActions>
 
-        {/* Knowledge State Classification Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          {[
-            { key: 'MASTERED', label: 'Mastered', cls: 'text-emerald-400 border-emerald-500/30 bg-emerald-950/20' },
-            { key: 'DEVELOPING', label: 'Developing', cls: 'text-sky-400 border-sky-500/30 bg-sky-950/20' },
-            { key: 'NEEDS_ATTENTION', label: 'Needs Attention', cls: 'text-amber-400 border-amber-500/30 bg-amber-950/20' },
-            { key: 'AT_RISK', label: 'At Risk', cls: 'text-rose-400 border-rose-500/30 bg-rose-950/20' },
-            { key: 'INSUFFICIENT_EVIDENCE', label: 'Insufficient Evidence', cls: 'text-slate-300 border-slate-700 bg-slate-900/50' }
-          ].map((s) => (
-            <div key={s.key} className={`rounded-xl border p-3.5 ${s.cls}`}>
-              <div className="text-[11px] uppercase tracking-wider opacity-80">{s.label}</div>
-              <div className="text-2xl font-bold mt-1">{stateCounts[s.key] ?? 0}</div>
-            </div>
-          ))}
-        </div>
+      <div className="flex gap-2 md:hidden">
+        {learnerSelect}
+        <button onClick={loadAll} aria-label="Refresh" className="btn-secondary btn-icon sm:hidden"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+      </div>
 
-        {/* Best Next Action (Explainable Strategy Engine) */}
-        {bestAction && (
-          <div className="bg-gradient-to-br from-indigo-950/40 via-slate-900 to-slate-900 border border-indigo-500/35 rounded-2xl p-6 space-y-3">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      {loadFailed && <LoadError what="Your learning state" onRetry={loadAll} />}
+      {actionError && !creatingGoal && <Notice tone="risk" icon={CircleAlert} role="alert">{actionError}</Notice>}
+      {starting && <Notice tone="accent" role="status"><span className="flex items-center gap-2"><Spinner /> Preparing your session from your material</span></Notice>}
+
+      {/* Active learning session, and what came of the last one */}
+      {(activeSession || lastEvaluation) && (
+        <div ref={sessionRef} className="scroll-mt-6 space-y-6">
+          {lastEvaluation?.outcome && (
+            <Notice tone={toneOf(lastEvaluation.outcome.outcomeStatus)} icon={ClipboardCheck} title={humanize(lastEvaluation.outcome.outcomeStatus)}>{lastEvaluation.outcome.evaluationSummary}</Notice>
+          )}
+
+          {session && (
+            <section aria-label="Active session" className="card-surface mx-auto max-w-3xl space-y-5 p-5 sm:p-8">
               <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-amber-400" />
-                  Recommended Next Action • {bestAction.selectedAction.replaceAll('_', ' ')}
+                <Badge tone="accent">{humanize(session.interventionType)}</Badge>
+                <h2 className="mt-3 text-xl font-semibold tracking-tight">{session.conceptName}</h2>
+                <p className="mt-1 text-sm leading-relaxed text-ink-2">{session.objective}</p>
+              </div>
+
+              {/* Both show sentences of the material, which would defeat explaining from memory */}
+              {explaining && <p className="text-[13px] text-ink-3">The reference and the questions are hidden while you write from memory.</p>}
+              {!explaining && activeSession.explanation && (
+                <div>
+                  <h3 className="label-text">From your material</h3>
+                  <p className="prose-answer mt-1.5 whitespace-pre-line">{activeSession.explanation}</p>
                 </div>
-                <h2 className="text-xl font-bold text-white mt-1">
-                  {bestAction.conceptName} <span className="text-sm font-normal text-slate-400">({bestAction.domain} • ~{bestAction.estimatedMinutes}m)</span>
-                </h2>
-              </div>
-              <button
-                onClick={() => handleExecuteStrategyAction(bestAction)}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold inline-flex items-center gap-2 shrink-0"
-              >
-                <Play className="w-4 h-4" /> Execute Intervention
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs pt-2">
-              <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
-                <div className="font-semibold text-indigo-300 mb-1">Why This Action?</div>
-                <p className="text-slate-300">{bestAction.whyThisAction}</p>
-              </div>
-              <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
-                <div className="font-semibold text-sky-300 mb-1">Why Now?</div>
-                <p className="text-slate-300">{bestAction.whyNow}</p>
-              </div>
-              <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
-                <div className="font-semibold text-amber-300 mb-1">Supporting Evidence</div>
-                <p className="text-slate-300">{bestAction.supportingEvidence}</p>
-              </div>
-              <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
-                <div className="font-semibold text-emerald-300 mb-1">Expected Benefit</div>
-                <p className="text-slate-300">{bestAction.expectedBenefit}</p>
-              </div>
-            </div>
-          </div>
-        )}
+              )}
 
-        {/* Active Learning Session + Outcome Evaluation */}
-        {(activeSession || lastEvaluation) && (
-          <div ref={sessionRef} className="bg-slate-900/60 border border-emerald-500/35 rounded-2xl p-6 space-y-4">
-            {lastEvaluation?.outcome && (
-              <div className="bg-emerald-950/30 border border-emerald-500/35 rounded-xl p-4 text-xs text-emerald-200">
-                <div className="font-bold text-sm text-white mb-1">
-                  Closed-Loop Evaluation: {lastEvaluation.outcome.outcomeStatus}
-                </div>
-                <p>{lastEvaluation.outcome.evaluationSummary}</p>
-              </div>
-            )}
+              <FeynmanPanel
+                key={sessionId}
+                sessionId={sessionId}
+                conceptId={session.conceptId}
+                conceptName={session.conceptName}
+                headers={headers}
+                referenceShown={!explaining}
+                onWritingChange={setExplaining}
+                onEvaluated={loadAll}
+              />
 
-            {activeSession?.intervention && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold">
-                      {activeSession.intervention.interventionType}
-                    </span>
-                    <h3 className="text-lg font-bold text-white mt-1.5">
-                      Active Session: {activeSession.intervention.conceptName}
-                    </h3>
-                    <p className="text-xs text-slate-400">{activeSession.intervention.objective}</p>
-                  </div>
-                </div>
-
-                {/* Both show sentences of the material, which would defeat explaining from memory */}
-                {explaining && (
-                  <div className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-400">
-                    The grounded explanation and the assessment are hidden while you write from memory.
-                    <button type="button" onClick={() => setExplaining(false)} className="shrink-0 font-semibold text-indigo-300 hover:text-white">
-                      Show them
-                    </button>
-                  </div>
-                )}
-                {!explaining && activeSession.explanation && (
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-200 leading-relaxed">
-                    <div className="font-semibold text-indigo-300 mb-1">Grounded Explanation</div>
-                    {activeSession.explanation}
-                  </div>
-                )}
-
-                <FeynmanPanel
-                  key={sessionId}
-                  sessionId={sessionId}
-                  conceptId={activeSession.intervention.conceptId}
-                  conceptName={activeSession.intervention.conceptName}
-                  headers={headers}
-                  onWritingChange={setExplaining}
-                  onEvaluated={loadAll}
-                />
-
-                {!explaining && activeSession.assessment?.questions?.length > 0 && (
-                  <div className="space-y-3">
-                    <div className="text-xs font-semibold uppercase text-slate-400">Follow-Up Assessment</div>
-                    {activeSession.assessment.questions.map((q: any, qIdx: number) => (
-                      <div key={qIdx} className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
-                        <div className="text-xs font-semibold text-white">{qIdx + 1}. {q.question}</div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          {(q.options || []).map((opt: string, oIdx: number) => (
-                            <button
-                              key={oIdx}
-                              onClick={() => setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
-                              className={`text-left text-xs px-3 py-2 rounded-lg border ${
-                                quizAnswers[qIdx] === oIdx
-                                  ? 'bg-indigo-600/30 border-indigo-400 text-white'
-                                  : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600'
-                              }`}
-                            >
-                              {opt}
-                            </button>
-                          ))}
-                        </div>
+              {!explaining && questions.length > 0 && (
+                <div className="space-y-6 border-t pt-5">
+                  <h3 className="text-[15px] font-semibold tracking-tight">Check your understanding</h3>
+                  {questions.map((q: any, qIdx: number) => (
+                    <div key={qIdx} role="group" aria-label={`Question ${qIdx + 1}`} className="space-y-2.5">
+                      <p className="text-sm font-medium leading-relaxed">{qIdx + 1}. {q.question}</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {(q.options || []).map((opt: string, oIdx: number) => (
+                          <button
+                            key={oIdx} type="button" aria-pressed={quizAnswers[qIdx] === oIdx}
+                            onClick={() => setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
+                            className={`choice ${quizAnswers[qIdx] === oIdx ? 'choice-picked' : ''}`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                )}
+                    </div>
+                  ))}
+                </div>
+              )}
 
-                {!explaining && (
-                  <button
-                    onClick={handleSubmitSessionAssessment}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold"
-                  >
-                    Submit Assessment &amp; Evaluate Outcome
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              {!explaining && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <button onClick={handleSubmitSessionAssessment} className="btn-primary">{questions.length > 0 ? 'Submit my answers' : 'Finish the session'}</button>
+                  {questions.length > 0 && <span className="text-[13px] tabular-nums text-ink-2">{Object.keys(quizAnswers).length} of {questions.length} answered</span>}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
 
-        <MisconceptionPanel
-          memories={memories}
-          conceptName={(id) => interventions.find((row) => row.intervention.conceptId === id)?.intervention.conceptName}
-          onRevisit={(conceptId) => handleExecuteStrategyAction({ conceptId, selectedAction: 'TARGETED_EXPLANATION' })}
-        />
-
-        {/* Goal Workflow Creator & Active Workflows */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <form onSubmit={handleStartWorkflow} className="lg:col-span-4 bg-slate-900/50 border border-slate-800 rounded-2xl p-6 space-y-4 h-fit">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Target className="w-5 h-5 text-indigo-400" /> Create Goal Workflow
-            </h2>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Learning Goal</label>
-              <input
-                type="text"
-                value={goalTitle}
-                onChange={(e) => setGoalTitle(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Subject / Domain</label>
-                <input
-                  type="text"
-                  value={goalDomain}
-                  onChange={(e) => setGoalDomain(e.target.value)}
-                  placeholder="DBMS or ALL"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Horizon (Days)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={horizonDays}
-                  onChange={(e) => setHorizonDays(Number(e.target.value))}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Daily Study Time: <strong className="text-white">{dailyMinutes} min/day</strong></label>
-              <input
-                type="range"
-                min={30}
-                max={240}
-                step={15}
-                value={dailyMinutes}
-                onChange={(e) => setDailyMinutes(Number(e.target.value))}
-                className="w-full accent-indigo-500"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
+      {loading && !context ? <Skeleton rows={3} className="h-36" /> : (
+        <>
+          {/* Best next action, with the reasons for it */}
+          {bestAction && (
+            <Card
+              icon={Sparkles} title="Recommended next action"
+              action={<button onClick={() => handleExecuteStrategyAction(bestAction)} disabled={starting} className={session ? 'btn-secondary' : 'btn-primary'}><Play className="h-4 w-4" /> Start Session</button>}
             >
-              {submitting ? 'Diagnosing & Planning...' : 'Start Autonomous Workflow'}
-            </button>
-          </form>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span className="text-xl font-semibold tracking-tight">{bestAction.conceptName}</span>
+                <Badge tone="accent">{humanize(bestAction.selectedAction)}</Badge>
+                <span className="text-[13px] text-ink-3">{bestAction.domain}, about <span className="tabular-nums">{bestAction.estimatedMinutes}</span> min</span>
+              </div>
+              <dl className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+                {reasons.map(([label, text]: string[]) => (
+                  <div key={label}><dt className="label-text">{label}</dt><dd className="mt-1 text-[13px] leading-relaxed">{text}</dd></div>
+                ))}
+              </dl>
+            </Card>
+          )}
 
-          {/* Workflows & Plans */}
-          <div className="lg:col-span-8 bg-slate-900/50 border border-slate-800 rounded-2xl p-6 space-y-4">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Database className="w-5 h-5 text-sky-400" /> Durable Learning Workflows ({workflows.length})
-            </h2>
+          {/* What is known about the concepts */}
+          {context && (
+            <Card title="Knowledge state">
+              <Meter
+                thick label="Concepts by knowledge state"
+                total={KNOWLEDGE_STATES.reduce((sum, s) => sum + (stateCounts[s.key] ?? 0), 0)}
+                parts={KNOWLEDGE_STATES.map((s) => ({ value: stateCounts[s.key] ?? 0, tone: toneOf(s.key), label: s.label }))}
+              />
+              <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
+                {KNOWLEDGE_STATES.map((s) => (
+                  <div key={s.key} className="flex flex-col-reverse justify-end">
+                    <dt className="flex items-center gap-1.5 text-xs text-ink-2"><span className={`h-2 w-2 shrink-0 rounded-full ${s.bar}`} /> {s.label}</dt>
+                    <dd className="text-2xl font-semibold tabular-nums tracking-tight">{stateCounts[s.key] ?? 0}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Card>
+          )}
+
+          <Card icon={Target} title={<>Goals and plans <Count>{workflows.length}</Count></>}>
             {workflows.length === 0 ? (
-              <p className="text-sm text-slate-400">No workflows started yet. Create a goal on the left to start the closed-loop engine.</p>
+              <EmptyState icon={Target} title="No goal yet" action={<button onClick={() => setCreatingGoal(true)} className="btn-primary"><Plus className="h-4 w-4" /> New goal</button>}>
+                Say what you are preparing for and how much time you have. You get a day-by-day plan to approve before anything starts.
+              </EmptyState>
             ) : (
               <div className="space-y-4">
-                {workflows.map((w: any) => {
-                  const wf = w.workflow;
-                  const items = w.planItems || [];
-                  return (
-                    <div key={wf.id} className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                            {wf.currentState}
-                          </span>
-                          <span className="text-xs text-slate-400">Plan items: {items.length}</span>
-                          {items.some((it: any) => it.scheduledDay === 0) && (
-                            <span className="text-xs text-amber-400">
-                              {items.filter((it: any) => it.scheduledDay === 0).length} over capacity
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {(wf.currentState === 'AWAITING_APPROVAL' || (wf.currentState === 'PAUSED' && !w.approved)) && (
-                            <button
-                              onClick={() => handleApproveWorkflow(wf.id)}
-                              className="text-xs px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; Start
-                            </button>
-                          )}
-                          {wf.goalId && wf.goalId !== 'PENDING' && (
-                            <button
-                              onClick={() => handleReplanGoal(wf.goalId)}
-                              className="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-                            >
-                              Replan
-                            </button>
-                          )}
-                          {wf.currentState === 'PAUSED' ? w.approved && (
-                            <button
-                              onClick={() => handleWorkflowControl(wf.id, 'RESUME')}
-                              className="text-xs px-2.5 py-1 rounded-lg bg-sky-600/20 text-sky-300 border border-sky-500/30"
-                            >
-                              Resume
-                            </button>
-                          ) : !['COMPLETED', 'CANCELLED', 'FAILED'].includes(wf.currentState) ? (
-                            <button
-                              onClick={() => handleWorkflowControl(wf.id, 'PAUSE')}
-                              className="text-xs px-2 py-1 rounded-lg bg-slate-800 text-slate-300"
-                              title="Pause workflow"
-                            >
-                              <Pause className="w-3.5 h-3.5" />
-                            </button>
-                          ) : null}
-                          {wf.currentState !== 'COMPLETED' && wf.currentState !== 'CANCELLED' && (
-                            <button
-                              onClick={() => handleWorkflowControl(wf.id, 'CANCEL')}
-                              className="text-xs px-2 py-1 rounded-lg bg-slate-800 text-rose-400"
-                              title="Cancel workflow"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {items.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {items.slice(0, 6).map((it: any) => (
-                            <div key={it.id} className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs flex justify-between items-center">
-                              <div className="min-w-0">
-                                <div className="font-semibold text-white truncate">{it.scheduledDay === 0 ? 'Over capacity' : `Day ${it.scheduledDay}`}: {it.conceptName}</div>
-                                <div className="text-[11px] text-slate-400">{it.actionType} • ~{it.estimatedMinutes}m</div>
-                              </div>
-                              <span className={`text-[10px] px-1.5 py-0.5 rounded ${it.status === 'COMPLETED' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
-                                {it.status}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {workflows.map((w: any) => (
+                  <WorkflowPlan
+                    key={w.workflow.id} view={w} goal={goalOf(w.workflow.goalId)}
+                    onApprove={() => handleApproveWorkflow(w.workflow.id)}
+                    onReplan={() => handleReplanGoal(w.workflow.goalId)}
+                    onControl={(action) => handleWorkflowControl(w.workflow.id, action)}
+                  />
+                ))}
               </div>
             )}
-          </div>
-        </div>
+          </Card>
 
-        {/* History: Interventions, Diagnoses & Learning Memory */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <History className="w-4 h-4 text-emerald-400" /> Intervention History ({interventions.length})
-            </h3>
-            <div className="space-y-2 max-h-64 overflow-y-auto">
-              {interventions.slice(0, 6).map((row: any) => (
-                <div key={row.intervention.id} className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs">
-                  <div className="font-semibold text-white">{row.intervention.conceptName}</div>
-                  <div className="text-slate-400 mt-0.5">{row.intervention.interventionType} • {row.intervention.status}</div>
-                  {row.outcomes?.[0] && (
-                    <div className="text-emerald-300 mt-1">{row.outcomes[0].evaluationSummary}</div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+          <MisconceptionPanel
+            memories={memories}
+            conceptName={(id) => interventions.find((row) => row.intervention.conceptId === id)?.intervention.conceptName}
+            onRevisit={(conceptId) => handleExecuteStrategyAction({ conceptId, selectedAction: 'TARGETED_EXPLANATION' })}
+          />
 
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400" /> Persisted Diagnoses ({diagnoses.length})
-            </h3>
-            <div className="space-y-2 max-h-64 overflow-y-auto">
-              {diagnoses.slice(0, 6).map((d: any) => (
-                <div key={d.id} className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs">
-                  <div className="font-semibold text-white">{d.conceptName} ({d.severity})</div>
-                  <div className="text-slate-400 mt-0.5">{d.diagnosisMessage}</div>
+          <div className="grid items-start gap-6 lg:grid-cols-3">
+            <HistoryCard title="Past sessions" items={interventions} empty="Your sessions will be listed here." render={(row) => (
+              <li key={row.intervention.id} className="py-2.5">
+                <div className="flex items-center justify-between gap-2"><span className="font-medium">{row.intervention.conceptName}</span><StatusBadge status={row.intervention.status} /></div>
+                <div className="text-ink-2">{humanize(row.intervention.interventionType)}</div>
+                {row.outcomes?.[0] && <p className="mt-1 text-ink-2">{row.outcomes[0].evaluationSummary}</p>}
+              </li>
+            )} />
+            <HistoryCard title="Diagnoses" items={diagnoses} empty="Gaps that are found in a session will be listed here." render={(d) => (
+              <li key={d.id} className="py-2.5">
+                <div className="flex items-center justify-between gap-2"><span className="font-medium">{d.conceptName}</span><StatusBadge status={d.severity} /></div>
+                <p className="text-ink-2">{d.diagnosisMessage}</p>
+              </li>
+            )} />
+            <HistoryCard title="Learning memory" items={memories} empty="What works for you is remembered here over time." render={(m) => (
+              <li key={m.id} className="py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">{humanize(m.memoryType)}</span>
+                  <span className="mono-metric text-xs text-ink-3" title={`Seen ${m.evidenceCount} times`}>{Math.round(m.confidence * 100)}% · {m.evidenceCount}×</span>
                 </div>
-              ))}
-            </div>
+                <p className="text-ink-2">{m.summary}</p>
+              </li>
+            )} />
           </div>
+        </>
+      )}
 
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Brain className="w-4 h-4 text-sky-400" /> Learning Memory ({memories.length})
-            </h3>
-            <div className="space-y-2 max-h-64 overflow-y-auto">
-              {memories.slice(0, 6).map((m: any) => (
-                <div key={m.id} className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs">
-                  <div className="flex justify-between">
-                    <span className="font-semibold text-indigo-300">{m.memoryType}</span>
-                    <span className="text-slate-400">{Math.round(m.confidence * 100)}% conf ({m.evidenceCount}x)</span>
-                  </div>
-                  <div className="text-slate-300 mt-0.5">{m.summary}</div>
-                </div>
-              ))}
+      {creatingGoal && (
+        <Modal title="New goal" onClose={() => setCreatingGoal(false)}>
+          <form onSubmit={handleStartWorkflow} className="space-y-4">
+            <Labeled label="What are you preparing for?">
+              <input type="text" required value={goalTitle} onChange={(e) => setGoalTitle(e.target.value)} className="field" />
+            </Labeled>
+            <div className="grid grid-cols-2 gap-4">
+              <Labeled label="Subject (or ALL)">
+                <input type="text" value={goalDomain} onChange={(e) => setGoalDomain(e.target.value)} placeholder="DBMS or ALL" className="field" />
+              </Labeled>
+              <Labeled label="Days until then">
+                <input type="number" min={1} max={30} value={horizonDays} onChange={(e) => setHorizonDays(Number(e.target.value))} className="field tabular-nums" />
+              </Labeled>
             </div>
-          </div>
-        </div>
-      </div>
-    </div>
+            <Labeled label="Study time per day" value={`${dailyMinutes} min`}>
+              <input type="range" min={30} max={240} step={15} value={dailyMinutes} onChange={(e) => setDailyMinutes(Number(e.target.value))} className="block w-full" />
+            </Labeled>
+            {actionError && <Notice tone="risk" role="alert">{actionError}</Notice>}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setCreatingGoal(false)} className="btn-ghost">Cancel</button>
+              <button type="submit" disabled={submitting} className="btn-primary">{submitting && <Spinner />}{submitting ? 'Making your plan' : 'Make my plan'}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </Page>
   );
 }

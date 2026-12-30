@@ -1,23 +1,49 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
+import GroundedAnswer from '../components/GroundedAnswer';
 import LearningOutlook from '../components/LearningOutlook';
-import { field, navItem, primaryButton, segment, segmentGroup, surface } from '../components/ui';
+import { HeaderActions } from '../components/shell';
+import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
+import { navItem, segment, segmentGroup } from '../components/ui';
 import {
-  BookOpen,
-  Sparkles,
-  CheckCircle2,
-  AlertTriangle,
-  HelpCircle,
-  Search,
-  RotateCw,
-  ChevronLeft,
-  ChevronRight,
-  GitCompare,
-  Compass,
-  Award,
-  FileText
+  ArrowRight, Award, BookOpen, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, GitCompare, Layers, Plus, RotateCw, Search,
+  Sparkles, Stethoscope, TriangleAlert,
 } from 'lucide-react';
+
+const GRADES = [
+  { grade: 1, label: 'Again', color: 'text-risk' },
+  { grade: 2, label: 'Hard', color: 'text-warn' },
+  { grade: 3, label: 'Good', color: 'text-accent-text' },
+  { grade: 4, label: 'Easy', color: 'text-ok' },
+];
+
+/** A segment for what is mastered, one for what else has material, and the rest */
+function TopicReadiness({ topics }: { topics: any[] }) {
+  return (
+    <ul className="space-y-4">
+      {topics.map((t) => {
+        const covered = Math.max(0, Math.min(t.totalConcepts, t.coveredCount) - t.masteredCount);
+        return (
+          <li key={t.domain}>
+            <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[13px]">
+              <span className="truncate font-medium">{t.domain}</span>
+              <span className="mono-metric font-semibold">{t.readinessPct}%</span>
+            </div>
+            <Meter
+              thick label={`${t.domain} readiness`} total={t.totalConcepts}
+              parts={[
+                { value: t.masteredCount, tone: 'ok', label: 'Mastered' },
+                { value: covered, tone: 'accent', label: 'Covered by material' },
+                { value: Math.max(0, t.totalConcepts - t.masteredCount - covered), tone: 'none', label: 'Remaining' },
+              ]}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export default function StudentHub() {
   const [activeTab, setActiveTab] = useState<'flashcards' | 'compare' | 'ask'>('flashcards');
@@ -58,6 +84,8 @@ export default function StudentHub() {
   const [searchResult, setSearchResult] = useState<any>(null);
   const [topGaps, setTopGaps] = useState<any[]>([]);
   const [outlookVersion, setOutlookVersion] = useState(0);
+  const [baseState, setBaseState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [deckState, setDeckState] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   const loadBase = async () => {
     try {
@@ -75,12 +103,15 @@ export default function StudentHub() {
         setRefId(list[0].id);
         setNotesId(list[1].id);
       }
+      setBaseState('ready');
     } catch (err) {
       console.error(err);
+      setBaseState((state) => (state === 'ready' ? state : 'failed')); // what is shown already stays
     }
   };
 
   const loadDeck = async (topic: string) => {
+    setDeckState('loading');
     try {
       const res = await axios.get('/api/learning/flashcards', {
         params: topic === 'ALL' ? {} : { topic }
@@ -94,8 +125,10 @@ export default function StudentHub() {
       setQuizScore(0);
       setQuizAnswered(0);
       setQuizFinished(false);
+      setDeckState('ready');
     } catch (err) {
       console.error(err);
+      setDeckState('failed');
     }
   };
 
@@ -201,22 +234,6 @@ export default function StudentHub() {
     runAskQuery(question);
   };
 
-  const highlightText = (text: string, q: string) => {
-    const tokens = (q || '')
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 3);
-    if (!tokens.length) return text;
-    const regex = new RegExp(`(${tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
-    return text.split(regex).map((part, i) =>
-      tokens.includes(part.toLowerCase()) ? (
-        <mark key={i} className="bg-indigo-500/30 text-indigo-100 rounded px-0.5">{part}</mark>
-      ) : (
-        part
-      )
-    );
-  };
-
   const topics = Array.from(new Set(resources.map((r: any) => r.topic || 'General'))).sort();
   const avgReadiness =
     readiness.length > 0
@@ -226,574 +243,326 @@ export default function StudentHub() {
   const currentCard = flashcards[cardIndex];
   const currentQuiz = quizQuestions[quizIndex];
 
+  const showCard = (index: number) => {
+    setCardIndex(index);
+    setFlipped(false);
+    setRecallInput('');
+    setRecallResult(null);
+  };
+
   return (
-    <div className="h-full overflow-y-auto bg-slate-950 px-4 py-4 text-slate-200 sm:px-6">
-      <div className="mx-auto max-w-7xl space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 lg:flex-nowrap">
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold tracking-tight text-white">Your Study Workspace</h1>
-            <p className="text-[13px] text-slate-400">
-              Practice flashcards & quizzes from your notes, check what your notes missed, and find answers with exact page citations.
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-3 max-sm:w-full max-sm:justify-between sm:gap-4">
-            <dl className="flex items-center divide-x divide-white/[0.08] text-xs max-sm:text-[11px] text-slate-400">
-              <div className="flex items-baseline gap-1 pr-2 sm:gap-1.5 sm:pr-3"><dd className="text-sm font-semibold tabular-nums text-white">{resources.length}</dd><dt>Materials</dt></div>
-              <div className="flex items-baseline gap-1 px-2 sm:gap-1.5 sm:px-3"><dd className="text-sm font-semibold tabular-nums text-white">{topics.length}</dd><dt>Subjects</dt></div>
-              <div className="flex items-baseline gap-1 pl-2 sm:gap-1.5 sm:pl-3"><dd className="text-sm font-semibold tabular-nums text-emerald-400">{avgReadiness}%</dd><dt>Readiness</dt></div>
-            </dl>
-            <Link to="/resources" className={`h-8 px-3 text-xs ${primaryButton}`}>+ Add Material</Link>
+    <Page>
+      <HeaderActions>
+        <Link to="/resources?upload=1" className="btn-primary" aria-label="Add material"><Plus className="h-4 w-4" /><span className="max-sm:hidden">Add material</span></Link>
+      </HeaderActions>
+
+      <LearningOutlook version={outlookVersion}>
+        {baseState === 'failed' && <LoadError what="Your recommendations and library" onRetry={() => { setBaseState('loading'); loadBase(); }} />}
+
+        {/* What to do next, and how ready each topic is */}
+        <div className="grid items-start gap-6 lg:grid-cols-12">
+          <Card
+            icon={Sparkles} title="Recommended next actions" className="lg:col-span-7"
+            action={<Link to="/learn" className="text-link text-[13px]">All study paths</Link>}
+          >
+            {baseState === 'loading' ? <Skeleton rows={4} className="h-24" /> : recommendations.length === 0 ? (
+              <EmptyState icon={Sparkles} title="No recommendations yet">They appear once you have studied or searched a topic.</EmptyState>
+            ) : (
+              <ul className="-my-4 divide-y">
+                {recommendations.slice(0, 5).map((rec: any) => (
+                  <li key={rec.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
+                    <div className="min-w-0 flex-1 basis-64">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="text-sm font-semibold">{rec.name}</span>
+                        <span className="text-xs text-ink-3">{rec.domain}, about <span className="tabular-nums">{rec.estimatedMinutes || 10}</span> min</span>
+                      </div>
+                      {rec.reasons?.length > 0 && (
+                        <p className="mt-1 text-[13px] leading-relaxed text-ink-2"><span className="font-medium text-ink">Why now:</span> {rec.reasons.slice(0, 2).join('. ')}</p>
+                      )}
+                      {rec.conflictAlert && <p className="mt-1 text-[13px] text-risk">{rec.conflictAlert}</p>}
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {rec.channel && <Badge tone="accent">{humanize(rec.channel)}</Badge>}
+                        <TelemetryPills mastery={rec.masteryPct ?? 20} recall={rec.retrievabilityPct} />
+                      </div>
+                    </div>
+                    <Link to="/intelligence" state={{ startSession: { conceptId: rec.id } }} className="btn-secondary">
+                      Start Session <ArrowRight className="h-4 w-4" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <div className="space-y-6 lg:col-span-5">
+            <Card title="Topic readiness" action={readiness.length > 0 && <span className="text-[13px] text-ink-2">Average <span className="mono-metric font-semibold text-ink">{avgReadiness}%</span></span>}>
+              {baseState === 'loading' ? <Skeleton rows={4} className="h-9" /> : readiness.length === 0 ? (
+                <p className="text-[13px] text-ink-2">Readiness appears once your material covers a topic.</p>
+              ) : (
+                <>
+                  <TopicReadiness topics={readiness} />
+                  <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-ok" /> Mastered</span>
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-accent" /> Covered by material</span>
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-none-bar" /> Remaining</span>
+                  </div>
+                </>
+              )}
+            </Card>
+
+            {topGaps.length > 0 && (
+              <Card icon={Stethoscope} title="Root causes of your gaps">
+                <ul className="-my-3 divide-y">
+                  {topGaps.slice(0, 2).map((g: any) => (
+                    <li key={g.conceptId} className="py-3 text-[13px] leading-relaxed text-ink-2">
+                      <div className="mb-1 flex items-center justify-between gap-2"><span className="font-medium text-ink">{g.conceptName}</span><StatusBadge status={g.severity} /></div>
+                      {g.diagnosis}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
           </div>
         </div>
 
-        <LearningOutlook version={outlookVersion} recommendations={recommendations} />
-
-        {/* Mode tabs, and on the right what belongs to the flashcards tab */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/[0.08] pb-3">
-          <div className="flex flex-wrap items-center gap-1">
-            <button onClick={() => setActiveTab('flashcards')} className={`h-8 px-3 text-[13px] ${navItem(activeTab === 'flashcards')}`}>
-              <Award className="h-4 w-4" /> Flashcards & Quiz
-            </button>
-            <button onClick={() => setActiveTab('compare')} className={`h-8 px-3 text-[13px] ${navItem(activeTab === 'compare')}`}>
-              <GitCompare className="h-4 w-4" /> Check My Notes
-            </button>
-            <button onClick={() => setActiveTab('ask')} className={`h-8 px-3 text-[13px] ${navItem(activeTab === 'ask')}`}>
-              <Search className="h-4 w-4" /> Ask Notes & Study Next
-            </button>
-          </div>
-          {activeTab === 'flashcards' && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-400">
-                Subject:
-                <select value={selectedTopic} onChange={(e) => setSelectedTopic(e.target.value)} className={`h-7 px-2 text-xs ${field}`}>
-                  <option value="ALL">All Subjects</option>
-                  {topics.map((t: string) => (
-                    <option key={t} value={t}>{t}</option>
-                  ))}
-                </select>
-              </label>
-              <div className={segmentGroup}>
-                <button onClick={() => setStudyMode('cards')} className={segment(studyMode === 'cards')}>
-                  Flashcards ({flashcards.length})
+        {/* Practice */}
+        <section aria-label="Practice" className="card-surface">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2.5">
+            <div role="tablist" aria-label="Practice" className="flex max-w-full gap-1 overflow-x-auto">
+              {([['flashcards', 'Flashcards & quiz', Award], ['compare', 'Check my notes', GitCompare], ['ask', 'Ask my notes', Search]] as const).map(([tab, label, Icon]) => (
+                <button key={tab} role="tab" aria-selected={activeTab === tab} onClick={() => setActiveTab(tab)} className={`h-[34px] px-3 text-[13px] ${navItem(activeTab === tab)}`}>
+                  <Icon className="h-4 w-4" /> {label}
                 </button>
-                <button onClick={() => setStudyMode('quiz')} className={segment(studyMode === 'quiz')}>
-                  Practice Quiz ({quizQuestions.length})
-                </button>
-              </div>
+              ))}
             </div>
-          )}
-        </div>
-
-        {/* TAB 1: FLASHCARDS & QUIZ */}
-        {activeTab === 'flashcards' && (
-          <div>
-            {flashcards.length === 0 ? (
-              <div className={`p-10 text-center ${surface}`}>
-                <BookOpen className="w-8 h-8 text-slate-500 mx-auto mb-3" />
-                <p className="text-slate-300 font-medium">No study cards yet for this subject.</p>
-                <Link to="/resources" className={`mt-4 h-9 px-4 text-sm ${primaryButton}`}>
-                  Upload Notes or PDFs
-                </Link>
-              </div>
-            ) : studyMode === 'cards' && currentCard ? (
-              <div className={`mx-auto flex max-w-2xl flex-col overflow-hidden ${surface}`}>
-                <div className="h-0.5 w-full bg-white/[0.06]">
-                  <div
-                    className="h-full bg-slate-300 transition-all duration-300"
-                    style={{ width: `${Math.round(((cardIndex + 1) / flashcards.length) * 100)}%` }}
-                  />
-                </div>
-                <div
-                  onClick={() => setFlipped(!flipped)}
-                  className="group flex min-h-[200px] cursor-pointer select-none flex-col px-5 py-4 transition-colors hover:bg-white/[0.02] sm:px-6"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-400">
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded-md border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-slate-300">
-                        {currentCard.domain}
-                      </span>
-                      <span className="rounded-md border border-indigo-400/20 bg-indigo-400/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
-                        M: {currentCard.masteryPct ?? 20}% • R: {currentCard.retrievabilityPct ?? 100}%
-                      </span>
-                    </div>
-                    <span className="tabular-nums">Card <span className="font-medium text-slate-200">{cardIndex + 1}</span> of {flashcards.length}</span>
-                  </div>
-
-                  {/* The key restarts the animation when the card turns or changes */}
-                  <div key={`${cardIndex}-${flipped}`} className="flex flex-1 flex-col justify-center py-4 motion-safe:animate-card-flip">
-                    {!flipped ? (
-                      <div className="text-balance text-center text-2xl font-semibold tracking-tight text-white md:text-3xl">{currentCard.front}</div>
-                    ) : (
-                      <div className="space-y-2">
-                        <div className="text-base font-semibold tracking-tight text-white">{currentCard.front}</div>
-                        <p className="text-sm leading-relaxed text-slate-300">{currentCard.back}</p>
-                        <div className="text-xs text-slate-500">
-                          Source:{' '}
-                          <Link
-                            to={`/resources/${currentCard.resourceId}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="font-medium text-slate-300 underline decoration-white/20 underline-offset-2 hover:text-white"
-                          >
-                            {currentCard.resourceTitle} (Page {currentCard.pageNumber})
-                          </Link>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-center gap-1.5 text-xs text-slate-500 transition-colors group-hover:text-slate-300">
-                    <RotateCw className="h-3 w-3" /> {flipped ? 'Click to see term' : 'Click to reveal explanation'}
-                  </div>
-                </div>
-
-                {/* Active Recall ("Explain-It-Back") NLI Check */}
-                <div className="border-t border-white/[0.08] bg-black/20 px-4 py-3 space-y-2.5">
-                  <form onSubmit={handleActiveRecallCheck} className="flex gap-2">
-                    <input
-                      type="text"
-                      value={recallInput}
-                      onChange={(e) => setRecallInput(e.target.value)}
-                      placeholder={`Active recall: explain ${currentCard.front} in 1 sentence...`}
-                      className="flex-1 bg-slate-950/90 border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-400"
-                    />
-                    <button
-                      type="submit"
-                      disabled={recallChecking || recallInput.trim().length < 3}
-                      className="h-8 px-3 rounded-lg bg-sky-500/20 border border-sky-400/30 text-sky-200 text-xs font-medium hover:bg-sky-500/30 disabled:opacity-40"
-                    >
-                      {recallChecking ? 'Checking...' : 'Check NLI'}
-                    </button>
-                  </form>
-                  {recallResult?.verification && (
-                    <div className="text-xs rounded-lg bg-slate-950/90 border border-white/[0.08] p-2.5 space-y-1">
-                      <div className="flex justify-between font-medium">
-                        <span className="text-sky-300">{recallResult.verification.verdict}</span>
-                        <span className="text-emerald-400">
-                          Score: {Math.round((recallResult.verification.comprehensionScore || 0) * 100)}% • Mastery: {recallResult.updatedState?.masteryPct}%
-                        </span>
-                      </div>
-                      {recallResult.verification.missingPoints?.[0] && (
-                        <div className="text-amber-300/90">Hint: {recallResult.verification.missingPoints[0]}</div>
-                      )}
-                      {recallResult.verification.misconceptions?.[0] && (
-                        <div className="text-rose-300">Misconception: {recallResult.verification.misconceptions[0]}</div>
-                      )}
-                    </div>
-                  )}
-                  {fsrsToast && <div className="text-[11px] text-emerald-300">{fsrsToast}</div>}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-white/[0.02] px-3 py-2.5">
-                  <div className="flex gap-1">
-                    <button
-                      aria-label="Previous card"
-                      disabled={cardIndex === 0}
-                      onClick={() => { setCardIndex(cardIndex - 1); setFlipped(false); setRecallInput(''); setRecallResult(null); }}
-                      className={`h-8 w-8 disabled:pointer-events-none disabled:opacity-30 ${navItem(false)}`}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                      aria-label="Next card"
-                      disabled={cardIndex >= flashcards.length - 1}
-                      onClick={() => { setCardIndex(cardIndex + 1); setFlipped(false); setRecallInput(''); setRecallResult(null); }}
-                      className={`h-8 w-8 disabled:pointer-events-none disabled:opacity-30 ${navItem(false)}`}
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      onClick={() => handleFsrsReview(currentCard, 1)}
-                      className="h-8 rounded-lg border border-rose-400/25 bg-rose-400/10 px-2.5 text-xs font-medium text-rose-300 hover:bg-rose-400/20"
-                    >
-                      Again (1)
-                    </button>
-                    <button
-                      onClick={() => handleFsrsReview(currentCard, 2)}
-                      className="h-8 rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 text-xs font-medium text-amber-300 hover:bg-amber-400/20"
-                    >
-                      Hard (2)
-                    </button>
-                    <button
-                      onClick={() => handleFsrsReview(currentCard, 3)}
-                      className="h-8 rounded-lg border border-sky-400/25 bg-sky-400/10 px-2.5 text-xs font-medium text-sky-300 hover:bg-sky-400/20"
-                    >
-                      Good (3)
-                    </button>
-                    <button
-                      onClick={() => handleFsrsReview(currentCard, 4)}
-                      className="h-8 rounded-lg border border-emerald-400/25 bg-emerald-400/10 px-2.5 text-xs font-medium text-emerald-300 hover:bg-emerald-400/20"
-                    >
-                      Easy (4)
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : quizFinished ? (
-              <div className={`mx-auto max-w-2xl space-y-3 p-6 text-center ${surface}`}>
-                <Award className="w-8 h-8 text-emerald-400 mx-auto" />
-                <h3 className="text-lg font-semibold text-white">Quiz Complete!</h3>
-                <div className="text-4xl font-semibold tabular-nums tracking-tight text-white">
-                  {quizQuestions.length > 0 ? Math.round((quizScore / quizQuestions.length) * 100) : 0}%
-                </div>
-                <p className="text-sm text-slate-400">
-                  You answered <strong className="text-white">{quizScore}</strong> out of <strong className="text-white">{quizQuestions.length}</strong> correctly. Your Mastery &amp; Recommendations have been updated!
-                </p>
-                <button
-                  onClick={() => {
-                    setQuizIndex(0);
-                    setSelectedOption(null);
-                    setQuizScore(0);
-                    setQuizAnswered(0);
-                    setQuizFinished(false);
-                  }}
-                  className={`h-9 px-4 text-sm ${primaryButton}`}
-                >
-                  Restart Quiz
-                </button>
-              </div>
-            ) : currentQuiz ? (
-              <div className={`mx-auto max-w-2xl space-y-4 p-5 ${surface}`}>
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <div className="flex items-center gap-2">
-                    <span className="tabular-nums">Question {quizIndex + 1} of {quizQuestions.length}</span>
-                    {currentQuiz.questionType && (
-                      <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 text-[10px] font-semibold">
-                        {currentQuiz.questionType.replaceAll('_', ' ')}
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-medium tabular-nums text-emerald-400">Score: {quizScore} / {quizAnswered}</span>
-                </div>
-                <p className="text-sm text-slate-200 whitespace-pre-line leading-relaxed bg-black/20 border border-white/[0.06] rounded-lg p-4">
-                  {currentQuiz.prompt}
-                </p>
-                <div className="grid grid-cols-1 gap-2">
-                  {currentQuiz.options.map((opt: string) => {
-                    const isPicked = selectedOption === opt;
-                    const isCorrect = opt === currentQuiz.answer;
-                    let cls = 'bg-white/[0.02] border-white/[0.08] text-slate-200 hover:bg-white/[0.06] hover:border-white/[0.16]';
-                    if (selectedOption !== null) {
-                      if (isCorrect) cls = 'bg-emerald-400/10 border-emerald-400/40 text-emerald-300';
-                      else if (isPicked) cls = 'bg-rose-400/10 border-rose-400/40 text-rose-300';
-                      else cls = 'bg-transparent border-white/[0.06] text-slate-500';
-                    }
-                    return (
-                      <button
-                        key={opt}
-                        onClick={() => handleSelectQuizOption(opt)}
-                        className={`text-left px-3.5 py-2.5 rounded-lg border text-sm font-medium transition-colors ${cls}`}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
-                </div>
-                {selectedOption !== null && (
-                  <div className="space-y-2.5 pt-3 border-t border-white/[0.08] text-xs">
-                    {currentQuiz.explanation && (
-                      <div className="rounded-lg bg-slate-950/80 border border-white/[0.06] p-3 text-slate-300">
-                        {currentQuiz.explanation}
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between gap-3">
-                      <Link to={`/resources/${currentQuiz.resourceId}`} className="text-indigo-400 hover:underline font-semibold">
-                        View Source: {currentQuiz.resourceTitle} (Page {currentQuiz.pageNumber})
-                      </Link>
-                      {quizIndex < quizQuestions.length - 1 ? (
-                      <button
-                        onClick={() => { setQuizIndex(quizIndex + 1); setSelectedOption(null); }}
-                        className={`h-8 shrink-0 px-3 ${primaryButton}`}
-                      >
-                        Next Question
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => setQuizFinished(true)}
-                        className={`h-8 shrink-0 px-3 ${primaryButton}`}
-                      >
-                        Finish Quiz
-                      </button>
-                    )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : null}
-          </div>
-        )}
-
-        {/* TAB 2: CHECK MY NOTES */}
-        {activeTab === 'compare' && (
-          <div className="space-y-3">
-            <form onSubmit={handleCompareNotes} className={`grid grid-cols-1 items-end gap-3 p-4 md:grid-cols-12 ${surface}`}>
-              <div className="md:col-span-5">
-                <label className="block text-xs font-medium text-slate-400 mb-1.5">Reference Material (Textbook / Website)</label>
-                <select
-                  value={refId}
-                  onChange={(e) => setRefId(e.target.value)}
-                  className={`h-9 w-full px-2.5 text-sm ${field}`}
-                >
-                  {resources.map((r: any) => (
-                    <option key={r.id} value={r.id}>{r.title} ({r.topic || 'General'})</option>
-                  ))}
+            {activeTab === 'flashcards' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <select aria-label="Subject" value={selectedTopic} onChange={(e) => setSelectedTopic(e.target.value)} className="field !h-[34px] !w-auto max-w-44">
+                  <option value="ALL">All subjects</option>
+                  {topics.map((t: string) => <option key={t} value={t}>{t}</option>)}
                 </select>
-              </div>
-              <div className="md:col-span-5">
-                <label className="block text-xs font-medium text-slate-400 mb-1.5">Your Notes / Second Resource</label>
-                <select
-                  value={notesId}
-                  onChange={(e) => setNotesId(e.target.value)}
-                  className={`h-9 w-full px-2.5 text-sm ${field}`}
-                >
-                  {resources.map((r: any) => (
-                    <option key={r.id} value={r.id}>{r.title} ({r.topic || 'General'})</option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="submit"
-                disabled={comparing || resources.length < 2}
-                className={`h-9 text-sm md:col-span-2 ${primaryButton}`}
-              >
-                {comparing ? 'Checking...' : 'Compare'}
-              </button>
-            </form>
-
-            {compareResult && (
-              <div className="space-y-3">
-                <div className={`p-4 ${surface}`}>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold text-white">Notes Coverage</span>
-                    <span className="text-lg font-semibold tabular-nums text-white">{compareResult.coveragePct}%</span>
-                  </div>
-                  <div className="w-full h-1.5 bg-white/[0.08] rounded-full overflow-hidden mb-2">
-                    <div className="h-full bg-emerald-500" style={{ width: `${compareResult.coveragePct}%` }} />
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    {compareResult.coveredCount} topics covered • {compareResult.missingCount} topics missing from your notes
-                  </div>
+                <div className={segmentGroup}>
+                  <button aria-pressed={studyMode === 'cards'} onClick={() => setStudyMode('cards')} className={segment(studyMode === 'cards')}>Flashcards <Count>{flashcards.length}</Count></button>
+                  <button aria-pressed={studyMode === 'quiz'} onClick={() => setStudyMode('quiz')} className={segment(studyMode === 'quiz')}>Quiz <Count>{quizQuestions.length}</Count></button>
                 </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className={`p-4 ${surface}`}>
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2 mb-3">
-                      <AlertTriangle className="w-4 h-4 text-amber-400" />
-                      Topics You Missed ({compareResult.missing?.length || 0})
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {(compareResult.missing || []).map((m: any) => (
-                        <span key={m.id} className="text-xs px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                          {m.name}
-                        </span>
-                      ))}
-                      {compareResult.missing?.length === 0 && <span className="text-xs text-slate-400">Nothing missed!</span>}
-                    </div>
-                  </div>
-
-                  <div className={`p-4 ${surface}`}>
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2 mb-3">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      Topics Covered ({compareResult.covered?.length || 0})
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {(compareResult.covered || []).map((c: any) => (
-                        <span key={c.id} className="text-xs px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
-                          {c.name}
-                        </span>
-                      ))}
-                      {compareResult.covered?.length === 0 && <span className="text-xs text-slate-400">No overlapping topics found.</span>}
-                    </div>
-                  </div>
-                </div>
-
-                {compareResult.contradictions?.length > 0 && (
-                  <div className={`space-y-3 p-4 ${surface}`}>
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <HelpCircle className="w-4 h-4 text-rose-400" />
-                      Statements to Double-Check ({compareResult.contradictions.length})
-                    </h3>
-                    {compareResult.contradictions.map((cf: any, idx: number) => (
-                      <div key={idx} className="bg-black/20 border border-white/[0.06] rounded-lg p-3 space-y-2">
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="font-bold text-white">{cf.conceptName}</span>
-                          <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                            {cf.nliLabel}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                          <div className="bg-white/[0.03] rounded-md p-3 text-slate-300">
-                            <div className="text-slate-400 font-medium mb-1">Reference (p.{cf.refPage})</div>
-                            {cf.refSnippet}...
-                          </div>
-                          <div className="bg-white/[0.03] rounded-md p-3 text-slate-300">
-                            <div className="text-amber-300 font-medium mb-1">Your Notes (p.{cf.notesPage})</div>
-                            {cf.notesSnippet}...
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>
-        )}
 
-        {/* TAB 3: ASK NOTES & STUDY NEXT */}
-        {activeTab === 'ask' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 items-start gap-3">
-            <div className={`space-y-3 p-4 lg:col-span-7 ${surface}`}>
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Search className="w-4 h-4 text-slate-400" /> Ask Your Notes
-              </h2>
-              <form onSubmit={handleAsk} className="flex flex-col sm:flex-row gap-2">
-                <select
-                  value={askTopic}
-                  onChange={(e) => setAskTopic(e.target.value)}
-                  className={`h-9 px-2.5 text-xs ${field}`}
-                >
-                  <option value="ALL">All Topics</option>
-                  {topics.map((t: string) => (
-                    <option key={t} value={t}>{t}</option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  placeholder="Ask anything from your uploaded materials..."
-                  className={`h-9 min-w-0 flex-1 px-3 text-sm max-sm:flex-none ${field}`}
-                />
-                <button
-                  type="submit"
-                  disabled={searching}
-                  className={`h-9 px-4 text-sm ${primaryButton}`}
-                >
-                  {searching ? 'Searching...' : 'Ask'}
-                </button>
-              </form>
-              {searchResult && (
-                <div className="space-y-3 pt-2">
-                  {searchResult.answer && (
-                    <div className={`rounded-lg p-4 border ${searchResult.grounded ? 'bg-white/[0.04] border-white/[0.12]' : 'bg-amber-400/5 border-amber-400/25'}`}>
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${searchResult.grounded ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
-                            {searchResult.grounded ? 'Grounded Answer' : 'Not Covered in Notes'}
-                          </span>
-                          {searchResult.nliVerified && (
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                              NLI Verified {searchResult.nliScore > 0 ? `• ${Math.round(searchResult.nliScore * 100)}%` : ''}
-                            </span>
-                          )}
+          <div className="p-4 sm:p-6">
+            {activeTab === 'flashcards' && (
+              deckState === 'loading' ? <div className="mx-auto max-w-2xl"><Skeleton rows={1} className="h-72" /></div>
+              : deckState === 'failed' ? <LoadError what="Your cards" onRetry={() => loadDeck(selectedTopic)} />
+              : flashcards.length === 0 ? (
+                <EmptyState icon={BookOpen} title="No study cards for this subject yet" action={<Link to="/resources?upload=1" className="btn-primary">Add material</Link>}>
+                  Cards and quiz questions are made from the notes and PDFs in your library.
+                </EmptyState>
+              ) : studyMode === 'cards' && currentCard ? (
+                <div className="mx-auto max-w-2xl">
+                  <div className="overflow-hidden rounded-xl border">
+                    <Meter label="Cards seen" total={flashcards.length} parts={[{ value: cardIndex + 1, tone: 'accent', label: 'Seen' }]} />
+                    <div onClick={() => setFlipped(!flipped)} className="flex min-h-60 cursor-pointer flex-col px-5 py-4 sm:px-6">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          <Badge>{currentCard.domain}</Badge>
+                          <TelemetryPills mastery={currentCard.masteryPct} recall={currentCard.retrievabilityPct} />
                         </div>
-                        {typeof searchResult.confidence === 'number' && searchResult.confidence > 0 && (
-                          <span className="text-xs text-slate-400">
-                            Confidence: <strong className="text-slate-200">{Math.round(searchResult.confidence * 100)}%</strong>
-                          </span>
+                        <span className="mono-metric text-xs text-ink-3">{cardIndex + 1} / {flashcards.length}</span>
+                      </div>
+
+                      {/* The key restarts the animation when the card turns or changes */}
+                      <div key={`${cardIndex}-${flipped}`} className="flex flex-1 flex-col justify-center py-6 motion-safe:animate-card-flip">
+                        {!flipped ? (
+                          <div className="text-balance text-center text-2xl font-semibold tracking-tight">{currentCard.front}</div>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="text-base font-semibold tracking-tight">{currentCard.front}</div>
+                            <p className="text-[15px] leading-relaxed">{currentCard.back}</p>
+                            <p className="text-xs text-ink-3">
+                              Source:{' '}
+                              <Link to={`/resources/${currentCard.resourceId}`} onClick={(e) => e.stopPropagation()} className="text-link">
+                                {currentCard.resourceTitle}, p. {currentCard.pageNumber}
+                              </Link>
+                            </p>
+                          </div>
                         )}
                       </div>
-                      <p className="text-sm text-slate-100 leading-relaxed">{searchResult.answer}</p>
-                      {searchResult.keyPoints?.length > 1 && (
-                        <ul className="mt-2.5 space-y-1.5 pl-4 list-disc text-xs text-slate-300">
-                          {searchResult.keyPoints.slice(0, 3).map((kp: string, kIdx: number) => (
-                            <li key={kIdx}>{kp}</li>
-                          ))}
-                        </ul>
+                      <button type="button" className="btn-ghost btn-sm mx-auto"><RotateCw className="h-3.5 w-3.5" /> {flipped ? 'Show the term' : 'Show the explanation'}</button>
+                    </div>
+
+                    {/* Active recall: the sentence is checked against the material */}
+                    <div className="space-y-3 border-t px-4 py-4 sm:px-6">
+                      <form onSubmit={handleActiveRecallCheck} className="flex gap-2">
+                        <input
+                          type="text" value={recallInput} onChange={(e) => setRecallInput(e.target.value)}
+                          aria-label={`Explain ${currentCard.front} in one sentence`} placeholder="From memory: explain it in one sentence" className="field"
+                        />
+                        <button type="submit" disabled={recallChecking || recallInput.trim().length < 3} className="btn-secondary !h-9">
+                          {recallChecking && <Spinner />}{recallChecking ? 'Checking' : 'Check'}
+                        </button>
+                      </form>
+                      {recallResult?.verification && (
+                        <Notice tone="none" role="status" title={humanize(recallResult.verification.verdict)}>
+                          <div className="mono-metric text-xs text-ink-2">
+                            Score {Math.round((recallResult.verification.comprehensionScore || 0) * 100)}%{recallResult.updatedState && `, mastery ${recallResult.updatedState.masteryPct}%`}
+                          </div>
+                          {recallResult.verification.missingPoints?.[0] && <p className="mt-1.5"><span className="font-medium text-warn">Missing:</span> {recallResult.verification.missingPoints[0]}</p>}
+                          {recallResult.verification.misconceptions?.[0] && <p className="mt-1.5"><span className="font-medium text-risk">Misconception:</span> {recallResult.verification.misconceptions[0]}</p>}
+                        </Notice>
                       )}
-                      {searchResult.citations?.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-white/[0.08]">
-                          {searchResult.citations.map((cit: any) => (
-                            <Link
-                              key={`${cit.index}-${cit.chunkId}`}
-                              to={`/resources/${cit.resourceId}`}
-                              className="text-xs px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] text-indigo-300 hover:border-white/[0.2]"
-                            >
-                              [{cit.index}] {cit.resourceTitle} • p.{cit.pageNumber}
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                      {searchResult.followUpQuestions?.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-white/[0.08]">
-                          <span className="text-[11px] text-slate-400 mr-1">Follow-up:</span>
-                          {searchResult.followUpQuestions.map((fq: string, fIdx: number) => (
-                            <button
-                              key={fIdx}
-                              type="button"
-                              onClick={() => runAskQuery(fq)}
-                              className="text-xs px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-slate-300 hover:border-white/[0.2] hover:text-white transition-colors"
-                            >
-                              {fq}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-subtle/60 px-3 py-3 sm:px-4">
+                      <div className="flex gap-1">
+                        <button aria-label="Previous card" disabled={cardIndex === 0} onClick={() => showCard(cardIndex - 1)} className="btn-ghost btn-icon"><ChevronLeft className="h-4 w-4" /></button>
+                        <button aria-label="Next card" disabled={cardIndex >= flashcards.length - 1} onClick={() => showCard(cardIndex + 1)} className="btn-ghost btn-icon"><ChevronRight className="h-4 w-4" /></button>
+                      </div>
+                      <div role="group" aria-label="How well did you know it?" className="grid grid-cols-4 gap-1.5 max-sm:w-full">
+                        {GRADES.map(({ grade, label, color }) => (
+                          <button key={grade} onClick={() => handleFsrsReview(currentCard, grade)} className="btn-secondary max-sm:px-1.5">
+                            <span className={color}>{label}</span> <span className="mono-metric text-xs text-ink-3">{grade}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  {fsrsToast && <p role="status" className="mt-3 text-center text-[13px] text-ok">{fsrsToast}</p>}
+                </div>
+              ) : quizFinished ? (
+                <div className="mx-auto max-w-md space-y-3 py-6 text-center">
+                  <h2 className="text-base font-semibold">Quiz complete</h2>
+                  <div className="text-5xl font-semibold tabular-nums tracking-tight">{quizQuestions.length > 0 ? Math.round((quizScore / quizQuestions.length) * 100) : 0}%</div>
+                  <p className="text-sm text-ink-2">
+                    You answered {quizScore} of {quizQuestions.length} correctly. Your mastery and recommendations are up to date.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setQuizIndex(0);
+                      setSelectedOption(null);
+                      setQuizScore(0);
+                      setQuizAnswered(0);
+                      setQuizFinished(false);
+                    }}
+                    className="btn-primary"
+                  >
+                    <RotateCw className="h-4 w-4" /> Restart the quiz
+                  </button>
+                </div>
+              ) : currentQuiz ? (
+                <div className="mx-auto max-w-2xl space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-2">
+                    <span className="flex items-center gap-2">
+                      <span className="tabular-nums">Question {quizIndex + 1} of {quizQuestions.length}</span>
+                      {currentQuiz.questionType && <Badge>{humanize(currentQuiz.questionType)}</Badge>}
+                    </span>
+                    <span>Score <span className="mono-metric font-semibold text-ink">{quizScore} / {quizAnswered}</span></span>
+                  </div>
+                  <p className="whitespace-pre-line text-base font-medium leading-relaxed">{currentQuiz.prompt}</p>
+                  <div className="grid gap-2">
+                    {currentQuiz.options.map((opt: string) => {
+                      const look = selectedOption === null ? ''
+                        : opt === currentQuiz.answer ? 'choice-right'
+                        : opt === selectedOption ? 'choice-wrong' : 'opacity-60';
+                      return <button key={opt} disabled={selectedOption !== null} onClick={() => handleSelectQuizOption(opt)} className={`choice ${look}`}>{opt}</button>;
+                    })}
+                  </div>
+                  {selectedOption !== null && (
+                    <div className="space-y-4 border-t pt-4">
+                      {currentQuiz.explanation && <p className="text-[13px] leading-relaxed text-ink-2">{currentQuiz.explanation}</p>}
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <Link to={`/resources/${currentQuiz.resourceId}`} className="text-link text-[13px]">{currentQuiz.resourceTitle}, p. {currentQuiz.pageNumber}</Link>
+                        {quizIndex < quizQuestions.length - 1
+                          ? <button onClick={() => { setQuizIndex(quizIndex + 1); setSelectedOption(null); }} className="btn-primary">Next question</button>
+                          : <button onClick={() => setQuizFinished(true)} className="btn-primary">Finish the quiz</button>}
+                      </div>
                     </div>
                   )}
+                </div>
+              ) : <EmptyState icon={Layers} title="No quiz questions for this subject yet">Add more material on it to get questions.</EmptyState>
+            )}
 
-                  {(searchResult.results || []).map((r: any, idx: number) => (
-                    <div key={r.chunkId} className="bg-black/20 border border-white/[0.06] rounded-lg p-3">
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <Link to={`/resources/${r.resourceId}`} className="text-xs font-medium text-slate-200 hover:text-white hover:underline flex items-center gap-1.5">
-                          <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-slate-300">[{idx + 1}]</span>
-                          <FileText className="w-3.5 h-3.5" /> {r.resourceTitle} (Page {r.pageNumber})
-                        </Link>
-                        <span className="text-[11px] text-emerald-400 font-semibold">Match {(r.score * 100).toFixed(0)}%</span>
+            {activeTab === 'compare' && (
+              resources.length < 2 ? (
+                <EmptyState icon={GitCompare} title="Comparing takes two materials" action={<Link to="/resources?upload=1" className="btn-primary">Add material</Link>}>
+                  Add a textbook or website and your own notes, then see what your notes miss.
+                </EmptyState>
+              ) : (
+                <div className="space-y-6">
+                  <form onSubmit={handleCompareNotes} className="grid items-end gap-3 md:grid-cols-[1fr_1fr_auto]">
+                    {([['Reference (textbook or website)', refId, setRefId], ['Your notes', notesId, setNotesId]] as const).map(([label, value, onChange]) => (
+                      <Labeled key={label} label={label}>
+                        <select value={value} onChange={(e) => onChange(e.target.value)} className="field">
+                          {resources.map((r: any) => <option key={r.id} value={r.id}>{r.title} ({r.topic || 'General'})</option>)}
+                        </select>
+                      </Labeled>
+                    ))}
+                    <button type="submit" disabled={comparing} className="btn-primary !h-9">{comparing && <Spinner />}{comparing ? 'Comparing' : 'Compare'}</button>
+                  </form>
+
+                  {compareResult && (
+                    <>
+                      <div>
+                        <div className="mb-2 flex items-baseline justify-between gap-3">
+                          <span className="text-[13px] text-ink-2">Your notes cover {compareResult.coveredCount} topics and miss {compareResult.missingCount}</span>
+                          <span className="mono-metric text-lg font-semibold">{compareResult.coveragePct}%</span>
+                        </div>
+                        <Meter thick label="Notes coverage" parts={[{ value: compareResult.coveragePct, tone: 'ok', label: 'Covered' }]} />
                       </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{highlightText(r.content, searchResult.query)}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                      <div className="grid gap-6 md:grid-cols-2">
+                        <div>
+                          <h3 className="flex items-center gap-2 text-[13px] font-semibold"><TriangleAlert className="h-4 w-4 text-warn" /> Missing from your notes <Count>{compareResult.missing?.length || 0}</Count></h3>
+                          <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            {(compareResult.missing || []).map((m: any) => <Badge key={m.id} tone="warn">{m.name}</Badge>)}
+                            {compareResult.missing?.length === 0 && <span className="text-[13px] text-ink-2">Nothing is missing.</span>}
+                          </div>
+                        </div>
+                        <div>
+                          <h3 className="flex items-center gap-2 text-[13px] font-semibold"><CircleCheck className="h-4 w-4 text-ok" /> Covered <Count>{compareResult.covered?.length || 0}</Count></h3>
+                          <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            {(compareResult.covered || []).map((c: any) => <Badge key={c.id} tone="ok">{c.name}</Badge>)}
+                            {compareResult.covered?.length === 0 && <span className="text-[13px] text-ink-2">The two have no topic in common.</span>}
+                          </div>
+                        </div>
+                      </div>
 
-            <div className={`space-y-2 p-4 lg:col-span-5 ${surface}`}>
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-slate-400" /> Recommended Next
-                </h2>
-                <Link to="/learn" className="text-xs text-indigo-400 hover:underline flex items-center gap-1">
-                  <Compass className="w-3.5 h-3.5" /> Full Study Paths
-                </Link>
-              </div>
-              {recommendations.slice(0, 6).map((rec: any) => (
-                <div key={rec.id} className="bg-black/20 border border-white/[0.06] rounded-lg px-3 py-2">
-                  <div className="flex justify-between items-center gap-2 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-medium text-white text-[13px] truncate">{rec.name}</span>
-                      {rec.channel && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400 border border-white/[0.08] shrink-0">
-                          {rec.channel.replaceAll('_', ' ')}
-                        </span>
+                      {compareResult.contradictions?.length > 0 && (
+                        <div>
+                          <h3 className="flex items-center gap-2 text-[13px] font-semibold"><CircleHelp className="h-4 w-4 text-risk" /> Statements to double-check <Count>{compareResult.contradictions.length}</Count></h3>
+                          <ul className="mt-2.5 space-y-3">
+                            {compareResult.contradictions.map((cf: any, idx: number) => (
+                              <li key={idx} className="rounded-lg border">
+                                <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5"><span className="text-[13px] font-semibold">{cf.conceptName}</span><StatusBadge status={cf.nliLabel} /></div>
+                                <div className="grid text-[13px] leading-relaxed text-ink-2 max-md:divide-y md:grid-cols-2 md:divide-x">
+                                  <div className="p-4"><div className="mb-1 text-xs text-ink-3">Reference, p. {cf.refPage}</div>{cf.refSnippet}…</div>
+                                  <div className="p-4"><div className="mb-1 text-xs text-ink-3">Your notes, p. {cf.notesPage}</div>{cf.notesSnippet}…</div>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
                       )}
-                    </div>
-                    <span className="text-xs text-slate-300 font-medium tabular-nums shrink-0">{rec.matchPercent}% match</span>
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    {rec.domain} • ~{rec.estimatedMinutes || 10}m • Mastery {rec.masteryPct ?? 20}% • {(rec.reasons || []).slice(0, 2).join(' • ')}
-                  </div>
+                    </>
+                  )}
                 </div>
-              ))}
+              )
+            )}
 
-              {topGaps.length > 0 && (
-                <div className="pt-3 border-t border-white/[0.08] space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-                    Root-Cause Gap Diagnosis
-                  </div>
-                  {topGaps.slice(0, 2).map((g: any) => (
-                    <div key={g.conceptId} className="bg-amber-400/5 border border-amber-400/20 rounded-lg p-3 text-xs text-slate-200">
-                      {g.diagnosis}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            {activeTab === 'ask' && (
+              <div className="space-y-6">
+                <form onSubmit={handleAsk} className="flex flex-col gap-2 sm:flex-row">
+                  <select aria-label="Topic" value={askTopic} onChange={(e) => setAskTopic(e.target.value)} className="field sm:!w-44">
+                    <option value="ALL">All topics</option>
+                    {topics.map((t: string) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <input type="text" aria-label="Question" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask anything your material covers" className="field sm:flex-1" />
+                  <button type="submit" disabled={searching || !question.trim()} className="btn-primary !h-9">{searching && <Spinner />}{searching ? 'Searching' : 'Ask'}</button>
+                </form>
+                {searchResult && <GroundedAnswer result={searchResult} onAsk={runAskQuery} />}
+              </div>
+            )}
           </div>
-        )}
-      </div>
-    </div>
+        </section>
+      </LearningOutlook>
+    </Page>
   );
 }

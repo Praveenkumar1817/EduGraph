@@ -1,17 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
-import {
-  ShieldCheck,
-  AlertTriangle,
-  CheckCircle2,
-  HelpCircle,
-  GitBranch,
-  Search,
-  RefreshCw,
-  BookOpen,
-  Layers
-} from 'lucide-react';
+import { ArrowRight, CircleAlert, CircleCheck, Combine, GitBranch, GitCompare, RefreshCw, Scale, Search } from 'lucide-react';
+import { HeaderActions } from '../components/shell';
+import { Badge, Card, Count, EmptyState, Kpi, LoadError, Meter, Notice, Page, plural, reasonOf, Skeleton, Spinner, Stat, StatusBadge, toneOf } from '../components/kit';
+import { navItem, segment, segmentGroup } from '../components/ui';
+
+const CONFIDENCE_LEVELS = [
+  { level: 'ALL', label: 'All' },
+  { level: 'HIGH', label: 'High confidence' },
+  { level: 'SINGLE_SOURCE', label: 'Single source' },
+  { level: 'CONTESTED', label: 'Contested' },
+  { level: 'ORPHAN', label: 'No material' },
+];
+const levelLabel = (level: string) => CONFIDENCE_LEVELS.find((l) => l.level === level)?.label ?? 'No material';
+
+const None = ({ children }: { children: ReactNode }) => <p className="text-[13px] leading-relaxed text-ink-2">{children}</p>;
+
+/** One side of a conflict: where the claim stands, and the claim */
+const Side = ({ name, id, title, topic, page, snippet }: { name: string; id: string; title: string; topic: string; page: number; snippet: string }) => (
+  <div className="min-w-0 p-4">
+    <div className="flex items-baseline justify-between gap-3 text-xs">
+      <span className="min-w-0 truncate"><span className="mr-2 font-semibold text-ink">{name}</span><Link to={`/resources/${id}`} className="text-link" title={title}>{title}</Link></span>
+      <span className="shrink-0 text-ink-3">{topic}, <span className="mono-metric">p. {page}</span></span>
+    </div>
+    <p className="mt-2 break-words text-[13px] leading-relaxed">{snippet}…</p>
+  </div>
+);
 
 export default function InsightsPage() {
   const [data, setData] = useState<any>(null);
@@ -23,6 +38,8 @@ export default function InsightsPage() {
   const [filter, setFilter] = useState<string>('ALL');
   const [search, setSearch] = useState<string>('');
   const [gapTab, setGapTab] = useState<'UNCOVERED' | 'WEAK'>('UNCOVERED');
+  const [failed, setFailed] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const fetchOverview = async () => {
     setLoading(true);
@@ -33,48 +50,58 @@ export default function InsightsPage() {
       ]);
       setData(overviewRes.data);
       setCuration(curationRes.data || { candidates: [], duplicates: [] });
+      setFailed(false);
     } catch (err) {
       console.error(err);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
   };
 
   const handlePromoteCandidate = async (id: string) => {
+    setActionError(null);
     try {
       await axios.post(`/api/analysis/concepts/${id}/promote`, {});
       fetchOverview();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'That did not work. Please try again.'));
     }
   };
 
   const handleDeleteCandidate = async (id: string) => {
+    setActionError(null);
     try {
       await axios.delete(`/api/analysis/concepts/${id}`);
       fetchOverview();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'That did not work. Please try again.'));
     }
   };
 
   const handleMergeConcepts = async (keepId: string, mergeId: string) => {
+    setActionError(null);
     try {
       await axios.post('/api/analysis/concepts/merge', { keepId, mergeId });
       fetchOverview();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'That did not work. Please try again.'));
     }
   };
 
   const handleRunNli = async (chunkAId: string, chunkBId: string) => {
     const key = `${chunkAId}-${chunkBId}`;
     setNliLoadingKey(key);
+    setActionError(null);
     try {
       await axios.post('/api/analysis/conflicts/nli', { chunkAId, chunkBId });
       fetchOverview();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'That did not work. Please try again.'));
     } finally {
       setNliLoadingKey(null);
     }
@@ -82,54 +109,53 @@ export default function InsightsPage() {
 
   const handleRunBenchmark = async () => {
     setRunningBenchmark(true);
+    setActionError(null);
     try {
       const res = await axios.get('/api/analysis/benchmark');
       setBenchmark(res.data);
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'That did not work. Please try again.'));
     } finally {
       setRunningBenchmark(false);
     }
   };
 
   const handleReviewConflict = async (chunkAId: string, chunkBId: string, status: string) => {
+    setActionError(null);
     try {
       await axios.post('/api/analysis/conflicts/review', { chunkAId, chunkBId, status });
       fetchOverview();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'That did not work. Please try again.'));
     }
   };
 
   const handleApproveLink = async (sourceId: string, targetId: string) => {
+    setActionError(null);
     try {
       await axios.post('/api/analysis/links/approve', { sourceId, targetId });
       fetchOverview();
     } catch (err) {
       console.error(err);
+      setActionError(reasonOf(err, 'That did not work. Please try again.'));
     }
   };
 
   const handleApprovePrerequisite = async (sourceId: string, targetId: string, confidence: number) => {
+    setActionError(null);
     try {
       await axios.post('/api/analysis/prerequisites/approve', { sourceId, targetId, confidence });
       fetchOverview();
-    } catch (err: any) {
-      alert(err?.response?.data?.error || 'Could not approve prerequisite.');
+    } catch (err) {
+      setActionError(reasonOf(err, 'The prerequisite could not be approved.'));
     }
   };
 
   useEffect(() => {
     fetchOverview();
   }, []);
-
-  if (loading && !data) {
-    return (
-      <div className="flex h-full items-center justify-center bg-slate-950">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-500"></div>
-      </div>
-    );
-  }
 
   const summary = data?.summary || {};
   const concepts = data?.concepts || [];
@@ -150,547 +176,246 @@ export default function InsightsPage() {
       );
     });
 
-  const badgeFor = (level: string) => {
-    switch (level) {
-      case 'HIGH':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-            <CheckCircle2 className="w-3.5 h-3.5" /> High Confidence
-          </span>
-        );
-      case 'CONTESTED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-            <AlertTriangle className="w-3.5 h-3.5" /> Contested
-          </span>
-        );
-      case 'SINGLE_SOURCE':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
-            <HelpCircle className="w-3.5 h-3.5" /> Single Source
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-400 border border-slate-700">
-            Uncovered Gap
-          </span>
-        );
-    }
-  };
+  const prerequisites = data?.suggestedPrerequisites || [];
+  const candidates = curation.candidates || [];
+  const duplicates = curation.duplicates || [];
 
   return (
-    <div className="p-8 h-full overflow-y-auto bg-slate-950 text-slate-200">
-      <div className="max-w-7xl mx-auto space-y-8">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-white flex items-center gap-3">
-              <ShieldCheck className="w-8 h-8 text-indigo-400" />
-              Knowledge Validation & Insights
-            </h1>
-            <p className="text-slate-400 text-sm mt-1">
-              Confidence scoring, cross-source semantic conflict detection, cross-topic bridges, and coverage gaps computed directly from Neo4j.
-            </p>
-          </div>
-          <button
-            onClick={fetchOverview}
-            disabled={loading}
-            className="flex items-center gap-2 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-200 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            Refresh Analysis
-          </button>
-        </div>
+    <Page>
+      <HeaderActions>
+        <button onClick={fetchOverview} disabled={loading} aria-label="Refresh analysis" className="btn-secondary"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /><span className="max-sm:hidden">Refresh analysis</span></button>
+      </HeaderActions>
 
-        {/* Summary KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Consistency Index</div>
-            <div className="text-3xl font-bold text-indigo-400 mt-2">{summary.globalConsistencyIndex ?? 0}%</div>
-            <div className="text-xs text-slate-500 mt-1">{summary.totalResources ?? 0} resources • {summary.totalChunks ?? 0} chunks</div>
-          </div>
-          <div className="bg-slate-900/60 border border-emerald-500/20 rounded-2xl p-5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-emerald-400">High Confidence</div>
-            <div className="text-3xl font-bold text-white mt-2">{summary.highConfidenceCount ?? 0}</div>
-            <div className="text-xs text-slate-500 mt-1">Corroborated by 2+ sources</div>
-          </div>
-          <div className="bg-slate-900/60 border border-amber-500/20 rounded-2xl p-5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">Single Source</div>
-            <div className="text-3xl font-bold text-white mt-2">{summary.singleSourceCount ?? 0}</div>
-            <div className="text-xs text-slate-500 mt-1">Needs 2nd source verification</div>
-          </div>
-          <div className="bg-slate-900/60 border border-rose-500/20 rounded-2xl p-5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-rose-400">Contested / Deviations</div>
-            <div className="text-3xl font-bold text-white mt-2">{summary.contestedCount ?? 0}</div>
-            <div className="text-xs text-slate-500 mt-1">{conflicts.length} diverging chunk pairs</div>
-          </div>
-          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Knowledge Gaps</div>
-            <div className="text-3xl font-bold text-white mt-2">{summary.orphanCount ?? 0}</div>
-            <div className="text-xs text-slate-500 mt-1">Concepts with 0 resources</div>
-          </div>
-        </div>
+      {failed && <LoadError what="The analysis" onRetry={fetchOverview} />}
+      {actionError && <Notice tone="risk" icon={CircleAlert} role="alert">{actionError}</Notice>}
 
-        {/* Cross-Source Conflicts / Semantic Deviations */}
-        <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-          <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
-            <AlertTriangle className="w-5 h-5 text-rose-400" />
-            Cross-Source Semantic Deviations ({conflicts.length})
-          </h2>
-          {conflicts.length === 0 ? (
-            <p className="text-sm text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl p-4">
-              No cross-source semantic deviations detected yet. Upload a second resource covering overlapping concepts (e.g., another SQL or OS PDF/notes) to compare claims across sources.
-            </p>
-          ) : (
-            <div className="space-y-4">
-              {conflicts.map((cf: any, idx: number) => (
-                <div key={idx} className="bg-slate-950 border border-rose-500/25 rounded-xl p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-bold text-white text-base">Concept: {cf.conceptName}</span>
-                      {cf.reviewStatus === 'CONFIRMED_CONFLICT' && (
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                          Confirmed Conflict
-                        </span>
-                      )}
-                      {cf.reviewStatus === 'ALTERNATIVE_EXPLANATION' && (
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          Valid Alternative
-                        </span>
-                      )}
-                      {cf.nliLabel && (
-                        <span className={`text-xs font-semibold px-2 py-0.5 rounded border ${
-                          cf.nliLabel === 'CONTRADICTION'
-                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                            : cf.nliLabel === 'ENTAILMENT'
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                            : 'bg-sky-500/20 text-sky-300 border-sky-500/30'
-                        }`}>
-                          NLI: {cf.nliLabel} ({Math.round((cf.nliConfidence || 0) * 100)}%)
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                        Similarity: {cf.similarity} (Below 0.55)
-                      </span>
-                      <button
-                        onClick={() => handleRunNli(cf.chunkAId, cf.chunkBId)}
-                        disabled={nliLoadingKey === `${cf.chunkAId}-${cf.chunkBId}`}
-                        className="text-xs px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 transition-colors"
-                      >
-                        {nliLoadingKey === `${cf.chunkAId}-${cf.chunkBId}` ? 'Running NLI...' : 'Run AI NLI'}
-                      </button>
-                      <button
-                        onClick={() => handleReviewConflict(cf.chunkAId, cf.chunkBId, 'CONFIRMED_CONFLICT')}
-                        className="text-xs px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30 transition-colors"
-                      >
-                        Confirm Conflict
-                      </button>
-                      <button
-                        onClick={() => handleReviewConflict(cf.chunkAId, cf.chunkBId, 'ALTERNATIVE_EXPLANATION')}
-                        className="text-xs px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 transition-colors"
-                      >
-                        Valid Alternative
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="bg-slate-900/60 border border-slate-800 rounded-lg p-3">
-                      <div className="flex items-center justify-between text-xs text-indigo-400 font-semibold mb-1">
-                        <Link to={`/resources/${cf.resAId}`} className="hover:underline">{cf.resATitle}</Link>
-                        <span className="text-slate-500">{cf.resATopic} • p.{cf.pageA}</span>
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{cf.snippetA}...</p>
-                    </div>
-                    <div className="bg-slate-900/60 border border-slate-800 rounded-lg p-3">
-                      <div className="flex items-center justify-between text-xs text-indigo-400 font-semibold mb-1">
-                        <Link to={`/resources/${cf.resBId}`} className="hover:underline">{cf.resBTitle}</Link>
-                        <span className="text-slate-500">{cf.resBTopic} • p.{cf.pageB}</span>
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{cf.snippetB}...</p>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+      {!data ? !failed && <Skeleton rows={3} className="h-40" /> : (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <Kpi label="Consistency" value={`${summary.globalConsistencyIndex ?? 0}%`} insight={`${plural(summary.totalResources ?? 0, 'resource')}, ${plural(summary.totalChunks ?? 0, 'passage')}`} />
+            <Kpi label="High confidence" tone="ok" value={summary.highConfidenceCount ?? 0} insight="Two or more sources agree" />
+            <Kpi label="Single source" tone="warn" value={summary.singleSourceCount ?? 0} insight="Needs a second source" />
+            <Kpi label="Contested" tone="risk" value={summary.contestedCount ?? 0} insight={`${conflicts.length} diverging pairs`} />
+            <Kpi label="No material" tone="none" value={summary.orphanCount ?? 0} insight="No source covers them" />
+          </div>
 
-        {/* Cross-Topic Bridges & Knowledge Gaps */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-            <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
-              <GitBranch className="w-5 h-5 text-sky-400" />
-              Cross-Topic Bridges ({bridges.length})
-            </h2>
-            {bridges.length === 0 ? (
-              <p className="text-sm text-slate-400">No concepts currently span multiple topics.</p>
+          <Card icon={GitCompare} title={<>Where your sources disagree <Count>{conflicts.length}</Count></>}>
+            {conflicts.length === 0 ? (
+              <EmptyState icon={CircleCheck} title="No conflicts found" action={<Link to="/resources?upload=1" className="btn-secondary">Add material</Link>}>
+                Claims are compared once two sources cover the same concept. Add a second one on a topic you already have.
+              </EmptyState>
             ) : (
-              <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                {bridges.map((b: any) => (
-                  <div key={b.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-3">
-                    <div>
-                      <div className="font-semibold text-white text-sm">{b.name}</div>
-                      <div className="text-xs text-slate-500">{b.domain} • {b.resourceCount} resources</div>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 justify-end">
-                      {b.topics.map((t: string) => (
-                        <span key={t} className="px-2 py-0.5 text-xs font-medium rounded-md bg-sky-500/10 text-sky-400 border border-sky-500/20">
-                          {t}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-            <div className="flex items-center justify-between gap-2 mb-4">
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <Layers className="w-5 h-5 text-amber-400" />
-                Gaps & Weak Concepts
-              </h2>
-              <div className="flex gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800">
-                <button
-                  onClick={() => setGapTab('UNCOVERED')}
-                  className={`px-2.5 py-1 rounded text-xs font-semibold ${gapTab === 'UNCOVERED' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
-                >
-                  Uncovered ({gaps.length})
-                </button>
-                <button
-                  onClick={() => setGapTab('WEAK')}
-                  className={`px-2.5 py-1 rounded text-xs font-semibold ${gapTab === 'WEAK' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
-                >
-                  Weakly Connected ({weaklyConnected.length})
-                </button>
-              </div>
-            </div>
-            {gapTab === 'UNCOVERED' ? (
-              gaps.length === 0 ? (
-                <p className="text-sm text-slate-400">Every concept in your graph has supporting material!</p>
-              ) : (
-                <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-                  {gaps.map((g: any) => (
-                    <div key={g.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-3">
-                      <div>
-                        <div className="font-semibold text-slate-200 text-sm">{g.name}</div>
-                        <div className="text-xs text-slate-500">{g.domain}</div>
-                      </div>
-                      <span className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-md">
-                        Missing Material
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : weaklyConnected.length === 0 ? (
-              <p className="text-sm text-slate-400">No weakly connected concepts detected.</p>
-            ) : (
-              <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-                {weaklyConnected.map((w: any) => (
-                  <div key={w.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-3">
-                    <div>
-                      <div className="font-semibold text-slate-200 text-sm">{w.name}</div>
-                      <div className="text-xs text-slate-500">{w.domain} • {w.chunkCount} chunks • {w.conceptDegree} links</div>
-                    </div>
-                    <span className="text-xs text-sky-400 bg-sky-500/10 border border-sky-500/20 px-2.5 py-1 rounded-md">
-                      {w.reason}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Inferred Directed Prerequisites (Multi-Criteria + Cycle Guard) */}
-        <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h2 className="text-xl font-bold text-white flex items-center gap-2">
-              <GitBranch className="w-5 h-5 text-indigo-400" />
-              Inferred Directed Prerequisites ({(data?.suggestedPrerequisites || []).length})
-            </h2>
-            <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
-              Textbook Order + Definitional Asymmetry • DAG Cycle-Guarded
-            </span>
-          </div>
-          {(!data?.suggestedPrerequisites || data.suggestedPrerequisites.length === 0) ? (
-            <p className="text-sm text-slate-400">No new directed prerequisite edges inferred yet. Upload multi-page textbooks or lecture notes to discover curriculum order.</p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {data.suggestedPrerequisites.map((sp: any, idx: number) => (
-                <div key={idx} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-4">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-white truncate">
-                        {sp.sourceName} &rarr; {sp.targetName}
-                      </span>
-                      <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">
-                        {sp.confidencePct}% conf
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400">{sp.rationale}</div>
-                  </div>
-                  <button
-                    onClick={() => handleApprovePrerequisite(sp.sourceId, sp.targetId, sp.confidence)}
-                    className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 transition-colors"
-                  >
-                    + Approve PREREQ
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Suggested Missing Relationships (Co-Occurrence) */}
-        <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-          <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
-            <GitBranch className="w-5 h-5 text-emerald-400" />
-            Suggested Missing Relationships ({missingLinks.length})
-          </h2>
-          {missingLinks.length === 0 ? (
-            <p className="text-sm text-slate-400">No unlinked co-occurring concept pairs detected yet.</p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {missingLinks.map((ml: any, idx: number) => (
-                <div key={idx} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3.5">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white truncate">
-                      {ml.sourceName} ↔ {ml.targetName}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      Co-occur in {ml.coOccurrences} chunks
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => handleApproveLink(ml.sourceId, ml.targetId)}
-                    className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 transition-colors"
-                  >
-                    + Link
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Concept Curation & Deduplication */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-            <h2 className="text-xl font-bold text-white mb-4">
-              Candidate Concepts ({curation.candidates?.length || 0})
-            </h2>
-            {(!curation.candidates || curation.candidates.length === 0) ? (
-              <p className="text-sm text-slate-400">No pending candidate concepts to review.</p>
-            ) : (
-              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                {curation.candidates.map((cand: any) => (
-                  <div key={cand.id} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
-                    <div>
-                      <div className="font-semibold text-white text-sm">{cand.name}</div>
-                      <div className="text-xs text-slate-500">{cand.chunkCount} chunks • {(cand.resourceTitles || []).join(', ')}</div>
-                    </div>
-                    <div className="flex gap-1.5 shrink-0">
-                      <button
-                        onClick={() => handlePromoteCandidate(cand.id)}
-                        className="text-xs px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30"
-                      >
-                        Verify
-                      </button>
-                      <button
-                        onClick={() => handleDeleteCandidate(cand.id)}
-                        className="text-xs px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-            <h2 className="text-xl font-bold text-white mb-4">
-              Near-Duplicate Concepts ({curation.duplicates?.length || 0})
-            </h2>
-            {(!curation.duplicates || curation.duplicates.length === 0) ? (
-              <p className="text-sm text-slate-400">No near-duplicate concepts (similarity &ge; 0.82) detected.</p>
-            ) : (
-              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                {curation.duplicates.map((dup: any, idx: number) => (
-                  <div key={idx} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
-                    <div>
-                      <div className="font-semibold text-white text-sm">{dup.keepName} &harr; {dup.mergeName}</div>
-                      <div className="text-xs text-slate-500">Similarity: {dup.similarity}</div>
-                    </div>
-                    <button
-                      onClick={() => handleMergeConcepts(dup.keepId, dup.mergeId)}
-                      className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30"
-                    >
-                      Merge into {dup.keepName}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Confidence-Weighted Concept Table */}
-        <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-5">
-            <h2 className="text-xl font-bold text-white flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-indigo-400" />
-              Confidence-Weighted Concepts ({filteredConcepts.length})
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filter concepts..."
-                  className="bg-slate-950 border border-slate-800 rounded-lg py-1.5 pl-9 pr-3 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              {['ALL', 'HIGH', 'SINGLE_SOURCE', 'CONTESTED', 'ORPHAN'].map((lvl) => (
-                <button
-                  key={lvl}
-                  onClick={() => setFilter(lvl)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                    filter === lvl
-                      ? 'bg-indigo-600 text-white border-indigo-500'
-                      : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
-                  }`}
-                >
-                  {lvl.replace('_', ' ')}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-800 text-xs uppercase text-slate-400">
-                  <th className="py-3 px-4">Concept</th>
-                  <th className="py-3 px-4">Domain</th>
-                  <th className="py-3 px-4">Confidence</th>
-                  <th className="py-3 px-4">Sources</th>
-                  <th className="py-3 px-4">Chunks</th>
-                  <th className="py-3 px-4">Cross-Source Sim</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-sm">
-                {filteredConcepts.map((c: any) => (
-                  <tr key={c.id} className="hover:bg-slate-900/60">
-                    <td className="py-3 px-4 font-semibold text-white">{c.name}</td>
-                    <td className="py-3 px-4 text-slate-400">{c.domain}</td>
-                    <td className="py-3 px-4">{badgeFor(c.confidenceLevel)}</td>
-                    <td className="py-3 px-4">
-                      <div className="flex flex-wrap gap-1">
-                        {c.sources?.length > 0 ? (
-                          c.sources.map((s: any) => (
-                            <Link
-                              key={s.id}
-                              to={`/resources/${s.id}`}
-                              className="text-xs px-2 py-0.5 rounded bg-slate-800 text-indigo-300 hover:bg-indigo-500/20"
-                            >
-                              {s.title}
-                            </Link>
-                          ))
-                        ) : (
-                          <span className="text-xs text-slate-600">—</span>
+              <ul className="space-y-4">
+                {conflicts.map((cf: any) => {
+                  const key = `${cf.chunkAId}-${cf.chunkBId}`;
+                  return (
+                    <li key={`${key}-${cf.conceptName}`} className="rounded-xl border">
+                      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+                        <h3 className="text-sm font-semibold">{cf.conceptName}</h3>
+                        <StatusBadge status="CONTESTED" />
+                        {cf.nliLabel && (
+                          <Badge tone={toneOf(cf.nliLabel)} title="What the language model makes of the two claims">
+                            {cf.nliLabel.charAt(0) + cf.nliLabel.slice(1).toLowerCase()} <span className="mono-metric">{(cf.nliConfidence || 0).toFixed(2)}</span>
+                          </Badge>
                         )}
+                        {cf.reviewStatus === 'CONFIRMED_CONFLICT' && <Badge tone="risk">Confirmed conflict</Badge>}
+                        {cf.reviewStatus === 'ALTERNATIVE_EXPLANATION' && <Badge tone="ok">Valid alternative</Badge>}
+                        <span className="ml-auto text-xs text-ink-3">Similarity <span className="mono-metric">{cf.similarity}</span></span>
                       </div>
-                    </td>
-                    <td className="py-3 px-4 text-slate-300">{c.chunkCount}</td>
-                    <td className="py-3 px-4 text-slate-300">
-                      {c.avgCrossResourceSimilarity != null ? c.avgCrossResourceSimilarity : '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                      <div className="grid border-y max-md:divide-y md:grid-cols-2 md:divide-x">
+                        <Side name="Source A" id={cf.resAId} title={cf.resATitle} topic={cf.resATopic} page={cf.pageA} snippet={cf.snippetA} />
+                        <Side name="Source B" id={cf.resBId} title={cf.resBTitle} topic={cf.resBTopic} page={cf.pageB} snippet={cf.snippetB} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+                        <button onClick={() => handleReviewConflict(cf.chunkAId, cf.chunkBId, 'CONFIRMED_CONFLICT')} aria-pressed={cf.reviewStatus === 'CONFIRMED_CONFLICT'} className="btn-secondary btn-sm">Confirm Conflict</button>
+                        <button onClick={() => handleReviewConflict(cf.chunkAId, cf.chunkBId, 'ALTERNATIVE_EXPLANATION')} aria-pressed={cf.reviewStatus === 'ALTERNATIVE_EXPLANATION'} className="btn-secondary btn-sm">Valid Alternative</button>
+                        <button onClick={() => handleRunNli(cf.chunkAId, cf.chunkBId)} disabled={nliLoadingKey === key} className="btn-ghost btn-sm sm:ml-auto">
+                          {nliLoadingKey === key ? <Spinner /> : <Scale className="h-3.5 w-3.5" />} {nliLoadingKey === key ? 'Checking' : cf.nliLabel ? 'Check again' : 'Check for contradiction'}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
 
-        {/* Evaluation Benchmark */}
-        <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-            <div>
-              <h2 className="text-xl font-bold text-white">Local NLI & Conflict Detection Benchmark</h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Evaluates local Cross-Encoder NLI accuracy, precision, recall, and F1 on 6 labeled CS contradiction vs. paraphrase pairs.
-              </p>
-            </div>
-            <button
-              onClick={handleRunBenchmark}
-              disabled={runningBenchmark}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/50 text-white text-sm font-semibold transition-colors"
-            >
-              {runningBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}
-            </button>
-          </div>
-          {benchmark && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <div className="text-xs text-slate-400">Accuracy</div>
-                  <div className="text-2xl font-bold text-indigo-400">{benchmark.metrics?.accuracy}%</div>
-                </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <div className="text-xs text-slate-400">Precision</div>
-                  <div className="text-2xl font-bold text-emerald-400">{benchmark.metrics?.precision}%</div>
-                </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <div className="text-xs text-slate-400">Recall</div>
-                  <div className="text-2xl font-bold text-sky-400">{benchmark.metrics?.recall}%</div>
-                </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <div className="text-xs text-slate-400">F1 Score</div>
-                  <div className="text-2xl font-bold text-white">{benchmark.metrics?.f1}%</div>
-                </div>
+          <Card
+            title="Gaps in your material"
+            action={
+              <div className={segmentGroup}>
+                <button aria-pressed={gapTab === 'UNCOVERED'} onClick={() => setGapTab('UNCOVERED')} className={segment(gapTab === 'UNCOVERED')}>No material <Count>{gaps.length}</Count></button>
+                <button aria-pressed={gapTab === 'WEAK'} onClick={() => setGapTab('WEAK')} className={segment(gapTab === 'WEAK')}>Weakly connected <Count>{weaklyConnected.length}</Count></button>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-slate-400 uppercase">
-                      <th className="py-2 px-3">Topic</th>
-                      <th className="py-2 px-3">Expected</th>
-                      <th className="py-2 px-3">Predicted</th>
-                      <th className="py-2 px-3">Confidence</th>
-                      <th className="py-2 px-3">Result</th>
-                    </tr>
+            }
+          >
+            {(gapTab === 'UNCOVERED' ? gaps : weaklyConnected).length === 0 ? (
+              <None>{gapTab === 'UNCOVERED' ? 'Every concept in your graph has material.' : 'Every concept is well connected.'}</None>
+            ) : (
+              <div className="max-h-80 overflow-auto">
+                <table className="data-table">
+                  <thead className="sticky top-0 bg-surface">
+                    {gapTab === 'UNCOVERED' ? <tr><th>Concept</th><th>Domain</th><th>Status</th></tr>
+                      : <tr><th>Concept</th><th>Domain</th><th>Passages</th><th>Links</th><th>Why</th></tr>}
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {(benchmark.results || []).map((row: any, i: number) => (
-                      <tr key={i}>
-                        <td className="py-2 px-3 font-semibold text-white">{row.topic}</td>
-                        <td className="py-2 px-3 text-slate-300">{row.expected}</td>
-                        <td className="py-2 px-3 text-slate-300">{row.predicted}</td>
-                        <td className="py-2 px-3 text-slate-400">{Math.round((row.confidence || 0) * 100)}%</td>
-                        <td className="py-2 px-3">
-                          <span className={`px-2 py-0.5 rounded font-semibold ${row.passed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
-                            {row.passed ? 'PASS' : 'FAIL'}
-                          </span>
-                        </td>
+                  <tbody>
+                    {gapTab === 'UNCOVERED' ? gaps.map((g: any) => (
+                      <tr key={g.id}><td className="font-medium">{g.name}</td><td className="text-ink-2">{g.domain}</td><td><StatusBadge status="ORPHAN" label="No material" /></td></tr>
+                    )) : weaklyConnected.map((w: any) => (
+                      <tr key={w.id}><td className="font-medium">{w.name}</td><td className="text-ink-2">{w.domain}</td><td className="mono-metric">{w.chunkCount}</td><td className="mono-metric">{w.conceptDegree}</td><td className="text-ink-2">{w.reason}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card icon={Combine} title={<>Duplicate concepts <Count>{duplicates.length}</Count></>} hint="Two names for one thing split your progress. Merging keeps the first name and moves everything over.">
+            {duplicates.length === 0 ? <None>No concepts look like duplicates.</None> : (
+              <div className="max-h-80 overflow-auto">
+                <table className="data-table">
+                  <thead className="sticky top-0 bg-surface"><tr><th>Keep</th><th>Merge into it</th><th>Similarity</th><th><span className="sr-only">Action</span></th></tr></thead>
+                  <tbody>
+                    {duplicates.map((dup: any) => (
+                      <tr key={`${dup.keepId}-${dup.mergeId}`}>
+                        <td className="font-medium">{dup.keepName}</td><td>{dup.mergeName}</td><td className="mono-metric">{dup.similarity}</td>
+                        <td className="text-right"><button onClick={() => handleMergeConcepts(dup.keepId, dup.mergeId)} aria-label={`Merge ${dup.mergeName} into ${dup.keepName}`} className="btn-secondary btn-sm">Merge</button></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+            )}
+          </Card>
+
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <Card icon={GitBranch} title={<>Suggested prerequisites <Count>{prerequisites.length}</Count></>} hint="From the order in your textbooks and from which definition needs which. A suggestion never closes a circle.">
+              {prerequisites.length === 0 ? <None>Nothing to suggest yet. Textbooks and lecture notes of several pages show the order best.</None> : (
+                <ul className="-my-3 max-h-80 divide-y overflow-y-auto">
+                  {prerequisites.map((sp: any) => (
+                    <li key={`${sp.sourceId}-${sp.targetId}`} className="flex items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium">{sp.sourceName} <ArrowRight aria-label="leads to" className="h-3.5 w-3.5 text-ink-3" /> {sp.targetName} <span className="mono-metric text-xs font-normal text-ink-3">{sp.confidencePct}%</span></div>
+                        <div className="mt-0.5 text-xs leading-relaxed text-ink-3">{sp.rationale}</div>
+                      </div>
+                      <button onClick={() => handleApprovePrerequisite(sp.sourceId, sp.targetId, sp.confidence)} aria-label={`Approve ${sp.sourceName} as a prerequisite of ${sp.targetName}`} className="btn-secondary btn-sm">Approve</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card icon={GitBranch} title={<>Suggested links <Count>{missingLinks.length}</Count></>} hint="Concepts that keep appearing in the same passages, but are not linked in the graph.">
+              {missingLinks.length === 0 ? <None>Nothing to suggest yet.</None> : (
+                <ul className="-my-3 max-h-80 divide-y overflow-y-auto">
+                  {missingLinks.map((ml: any) => (
+                    <li key={`${ml.sourceId}-${ml.targetId}`} className="flex items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium">{ml.sourceName} and {ml.targetName}</div>
+                        <div className="text-xs tabular-nums text-ink-3">Together in {ml.coOccurrences} passages</div>
+                      </div>
+                      <button onClick={() => handleApproveLink(ml.sourceId, ml.targetId)} aria-label={`Link ${ml.sourceName} and ${ml.targetName}`} className="btn-secondary btn-sm">Link</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card title={<>New concepts to verify <Count>{candidates.length}</Count></>}>
+              {candidates.length === 0 ? <None>Nothing is waiting for you. Concepts found in new material will be listed here.</None> : (
+                <ul className="-my-3 max-h-80 divide-y overflow-y-auto">
+                  {candidates.map((cand: any) => (
+                    <li key={cand.id} className="flex items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium">{cand.name}</div>
+                        <div className="truncate text-xs text-ink-3">{cand.chunkCount} passages{cand.resourceTitles?.length > 0 && ` in ${cand.resourceTitles.join(', ')}`}</div>
+                      </div>
+                      <div className="flex shrink-0 gap-1.5">
+                        <button onClick={() => handlePromoteCandidate(cand.id)} className="btn-secondary btn-sm">Verify</button>
+                        <button onClick={() => handleDeleteCandidate(cand.id)} className="btn-ghost btn-sm hover:!text-risk">Reject</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card title={<>Bridges between topics <Count>{bridges.length}</Count></>}>
+              {bridges.length === 0 ? <None>No concept spans several topics yet.</None> : (
+                <ul className="-my-3 max-h-80 divide-y overflow-y-auto">
+                  {bridges.map((b: any) => (
+                    <li key={b.id} className="flex items-center justify-between gap-3 py-3">
+                      <div className="min-w-0"><div className="text-[13px] font-medium">{b.name}</div><div className="text-xs text-ink-3">{b.domain}, {plural(b.resourceCount ?? 0, 'resource')}</div></div>
+                      <div className="flex flex-wrap justify-end gap-1.5">{b.topics.map((t: string) => <Badge key={t}>{t}</Badge>)}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
+
+          <Card title={<>Concepts by confidence <Count>{filteredConcepts.length}</Count></>}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div role="group" aria-label="Confidence" className="flex max-w-full gap-1 overflow-x-auto">
+                {CONFIDENCE_LEVELS.map(({ level, label }) => <button key={level} aria-pressed={filter === level} onClick={() => setFilter(level)} className={`h-8 px-3 text-xs ${navItem(filter === level)}`}>{label}</button>)}
+              </div>
+              <div className="relative w-full sm:w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
+                <input type="search" aria-label="Filter concepts" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Concept or domain" className="field !pl-8" />
+              </div>
             </div>
-          )}
-        </div>
-      </div>
-    </div>
+            <div className="max-h-[560px] overflow-auto">
+              <table className="data-table">
+                <thead className="sticky top-0 bg-surface"><tr><th>Concept</th><th>Domain</th><th>Confidence</th><th>Sources</th><th>Passages</th><th>Agreement</th></tr></thead>
+                <tbody>
+                  {filteredConcepts.map((c: any) => (
+                    <tr key={c.id}>
+                      <td className="font-medium">{c.name}</td>
+                      <td className="text-ink-2">{c.domain}</td>
+                      <td><StatusBadge status={c.confidenceLevel} label={levelLabel(c.confidenceLevel)} /></td>
+                      <td className="max-w-64">
+                        <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                          {c.sources?.length > 0 ? c.sources.map((s: any) => <Link key={s.id} to={`/resources/${s.id}`} className="text-link">{s.title}</Link>) : <span className="text-ink-3">–</span>}
+                        </div>
+                      </td>
+                      <td className="mono-metric">{c.chunkCount}</td>
+                      <td className="mono-metric">{c.avgCrossResourceSimilarity ?? '–'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {filteredConcepts.length === 0 && <p className="py-8 text-center text-[13px] text-ink-2">No concept matches this filter.</p>}
+            </div>
+          </Card>
+
+          <Card
+            title="Conflict detection benchmark" hint="Runs the local language model on six labelled pairs of contradictions and paraphrases."
+            action={<button onClick={handleRunBenchmark} disabled={runningBenchmark} className="btn-secondary">{runningBenchmark && <Spinner />}{runningBenchmark ? 'Running' : 'Run the benchmark'}</button>}
+          >
+            {benchmark && (
+              <div className="space-y-5">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {([['Accuracy', 'accuracy'], ['Precision', 'precision'], ['Recall', 'recall'], ['F1 score', 'f1']] as const).map(([label, key]) => <Stat key={key} label={label} value={`${benchmark.metrics?.[key]}%`} />)}
+                </div>
+                <Meter label="Accuracy" parts={[{ value: benchmark.metrics?.accuracy ?? 0, tone: 'ok', label: 'Right' }]} />
+                <div className="overflow-x-auto">
+                  <table className="data-table">
+                    <thead><tr><th>Topic</th><th>Expected</th><th>Predicted</th><th>Confidence</th><th>Result</th></tr></thead>
+                    <tbody>
+                      {(benchmark.results || []).map((row: any, i: number) => (
+                        <tr key={i}>
+                          <td className="font-medium">{row.topic}</td><td className="text-ink-2">{row.expected}</td><td className="text-ink-2">{row.predicted}</td>
+                          <td className="mono-metric">{Math.round((row.confidence || 0) * 100)}%</td><td><StatusBadge status={row.passed ? 'PASS' : 'FAIL'} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+    </Page>
   );
 }

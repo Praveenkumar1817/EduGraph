@@ -1,12 +1,16 @@
-import { useState, useEffect, useMemo, useReducer, useCallback, type MouseEvent } from 'react';
+import { useState, useEffect, useMemo, useReducer, useCallback, useRef, type MouseEvent } from 'react';
 import {
   ReactFlow,
   Controls,
   Background,
+  BackgroundVariant,
   MiniMap,
   Panel,
   useNodesState,
   useEdgesState,
+  useNodesInitialized,
+  useReactFlow,
+  type FitViewOptions,
   MarkerType,
   type Edge,
   type Node,
@@ -14,52 +18,43 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import axios from 'axios';
-import dagre from 'dagre';
 import { Link, useSearchParams } from 'react-router-dom';
 import CustomNode from '../components/CustomNode';
 import { GraphSimulationContext, type GraphSimulation } from '../components/GraphSimulationContext';
-import { ForecastControls, WhatIfSummary } from '../components/GraphSimulator';
+import { HeaderActions } from '../components/shell';
+import { navItem } from '../components/ui';
+import { Badge, humanize, Notice, StatusBadge } from '../components/kit';
+import { ForecastControls, GraphLegend, WhatIfSummary } from '../components/GraphSimulator';
+import { layoutConcepts } from '../learning/graphLayout';
 import { hasMastered, prerequisiteEdges, type ConceptNode } from '../learning/concepts';
-import { RISK_STYLE } from '../learning/nodeStyle';
+import { CONFIDENCE_STYLE, RISK_STYLE } from '../learning/nodeStyle';
 import { parseReviewDate, projectRetention, UNAVAILABLE_TEXT, type RetentionRisk } from '../learning/retention';
 import { dayLabel, NO_SIMULATION, simulationReducer } from '../learning/simulation';
-import { edgeKey, simulateMastery } from '../learning/whatIf';
-import { Layers, X, BookOpen, Network, FileText, LayoutDashboard, Activity, Lightbulb } from 'lucide-react';
+import { edgeKey, idsInState, simulateMastery } from '../learning/whatIf';
+import { CircleAlert, FileText, Lightbulb, Loader2, Maximize, Search, X } from 'lucide-react';
 
-const NODE_WIDTH = 210;
-const NODE_HEIGHT = 110;
+/** The space the panels leave: the search on top, the dock at the bottom (it is taller on a phone) */
+const fitPadding = () => window.innerWidth < 768
+  ? { left: '16px', right: '16px', top: '116px', bottom: '296px' } as const
+  : { left: '32px', right: '32px', top: '116px', bottom: '176px' } as const;
 
-const getLayoutedElements = (nodes: any[], edges: any[], direction = 'TB') => {
-  const isHorizontal = direction === 'LR';
-  const dagreGraph = new dagre.graphlib.Graph();
-  dagreGraph.setDefaultEdgeLabel(() => ({}));
-  dagreGraph.setGraph({ rankdir: direction });
+/** Everything, but on a phone not smaller than names can be read: the rest is a swipe away */
+const fitAll = (): FitViewOptions => ({ padding: fitPadding(), maxZoom: 1, minZoom: window.innerWidth < 768 ? 0.36 : undefined });
 
-  nodes.forEach((node) => {
-    dagreGraph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
-  });
+/** The shape of that space, for a layout that fills it */
+const freeAspect = () => window.innerWidth < 768 ? 0.9 : Math.max(1, (window.innerWidth - 300) / Math.max(320, window.innerHeight - 394));
 
-  edges.forEach((edge) => {
-    dagreGraph.setEdge(edge.source, edge.target);
-  });
-
-  dagre.layout(dagreGraph);
-
-  const newNodes = nodes.map((node) => {
-    const nodeWithPosition = dagreGraph.node(node.id);
-    return {
-      ...node,
-      targetPosition: isHorizontal ? 'left' : 'top',
-      sourcePosition: isHorizontal ? 'right' : 'bottom',
-      position: {
-        x: nodeWithPosition.x - NODE_WIDTH / 2,
-        y: nodeWithPosition.y - NODE_HEIGHT / 2,
-      },
-    };
-  });
-
-  return { nodes: newNodes, edges };
-};
+/** Shows the whole layout each time there is a new one, once React Flow knows the size of its nodes */
+function FitToLayout({ layout, options }: { layout: object; options: FitViewOptions }) {
+  const measured = useNodesInitialized();
+  const { fitView } = useReactFlow();
+  const latest = useRef(options);
+  latest.current = options;
+  useEffect(() => {
+    if (measured) fitView(latest.current);
+  }, [measured, layout, fitView]);
+  return null;
+}
 
 /** What is stored about the student's memory of a concept, and what the simulated day makes of it. */
 function LearningStatePanel({ concept, simulation }: { concept: ConceptNode; simulation: GraphSimulation }) {
@@ -76,13 +71,13 @@ function LearningStatePanel({ concept, simulation }: { concept: ConceptNode; sim
   ];
   const assumed = node?.state === 'hypothetical';
   return (
-    <div className="mb-6">
-      <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 flex items-center gap-2"><Activity className="w-3.5 h-3.5" /> Mastery &amp; Memory</h3>
-      <dl className="space-y-1.5 rounded-xl border border-slate-800/50 bg-slate-950/50 p-4 text-sm">
+    <section>
+      <h3 className="label-text">Mastery and memory</h3>
+      <dl className="mt-1 divide-y text-[13px]">
         {rows.map(([label, value]) => (
-          <div key={label} className="flex justify-between gap-3">
-            <dt className="text-slate-400">{label}</dt>
-            <dd className="text-right font-semibold text-slate-100 tabular-nums">{value}</dd>
+          <div key={label} className="flex justify-between gap-3 py-2">
+            <dt className="text-ink-2">{label}</dt>
+            <dd className="text-right font-medium tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>
@@ -91,14 +86,12 @@ function LearningStatePanel({ concept, simulation }: { concept: ConceptNode; sim
           type="button"
           aria-pressed={assumed}
           onClick={() => simulation.toggleMastered(concept.id)}
-          className={`mt-3 flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-            assumed ? 'border-fuchsia-500 bg-fuchsia-500/20 text-white' : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-fuchsia-500'
-          }`}
+          className={`mt-2 w-full ${assumed ? 'btn-primary' : 'btn-secondary'}`}
         >
-          <Lightbulb className="w-3.5 h-3.5" /> {assumed ? 'Assumed mastered: click to undo' : 'What if I mastered this?'}
+          <Lightbulb className="h-4 w-4" /> {assumed ? 'Assumed mastered: click to undo' : 'What if I mastered this?'}
         </button>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -106,9 +99,11 @@ export default function GraphPage() {
   const [searchParams] = useSearchParams();
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [layout, setLayout] = useState<ReturnType<typeof layoutConcepts>>(new Map());
   const [concepts, setConcepts] = useState<ConceptNode[]>([]);
   const [confidence, setConfidence] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [selectedConcept, setSelectedConcept] = useState<any>(null);
   const [filterDomain, setFilterDomain] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -129,7 +124,7 @@ export default function GraphPage() {
 
   const nodeTypes = useMemo(() => ({ custom: CustomNode }), []);
 
-  const domains = ['All', 'OS', 'DBMS', 'Computer Networks', 'OOP', 'DSA'];
+  const domains = useMemo(() => ['All', ...[...new Set(concepts.map((c) => c.domain).filter((d) => d != null))].sort()], [concepts]);
 
   useEffect(() => {
     fetchConcepts();
@@ -150,6 +145,8 @@ export default function GraphPage() {
     } catch (err) {
       console.error(err);
       setLoadError(true);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -170,38 +167,39 @@ export default function GraphPage() {
       source: e.prerequisite,
       target: e.dependent,
       type: 'smoothstep',
-      animated: true,
-      style: { stroke: '#6366f1', strokeWidth: 2 },
-      markerEnd: { type: MarkerType.ArrowClosed, color: '#6366f1' },
+      style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
+      markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--edge)' },
     }));
-    const layouted = getLayoutedElements(initialNodes, initialEdges);
-    setNodes(layouted.nodes);
-    setEdges(layouted.edges);
+    const positions = layoutConcepts(visibleConcepts.map((c) => c.id), initialEdges, freeAspect());
+    setNodes(initialNodes.map((node) => ({ ...node, position: positions.get(node.id)! })));
+    setEdges(initialEdges);
+    setLayout(positions);
   }, [visibleConcepts, confidence]);
 
-  // A link to a What-If question opens the graph at that concept and what it leads to
-  const loaded = nodes.length > 0;
-  useEffect(() => {
-    if (!flow || !loaded || !linkedConcept) return;
+  // All of what the search and the filter leave. A link to a What-If question opens at that concept and what it leads to.
+  const fitOptions = useMemo<FitViewOptions>(() => {
+    if (!linkedConcept || visibleConcepts.length !== concepts.length) return fitAll();
     const next = prerequisiteEdges(concepts).filter((e) => e.prerequisite === linkedConcept).map((e) => e.dependent);
-    flow.fitView({
+    return {
       nodes: [linkedConcept, ...next].map((id) => ({ id })),
       maxZoom: 1,
-      padding: window.innerWidth < 768 ? 0.2 : { left: '360px', top: '40px', right: '60px', bottom: '200px' }, // the panels
-    });
-  }, [flow, loaded, linkedConcept, concepts]);
+      padding: window.innerWidth < 768 ? fitPadding() : { left: '360px', top: '40px', right: '60px', bottom: '200px' }, // the panels
+    };
+  }, [linkedConcept, visibleConcepts, concepts]);
 
-  const shownEdges = useMemo(() => !assuming ? edges : edges.map((edge) => {
-    const onPath = whatIf.path.has(edge.id);
-    const color = onPath ? '#d946ef' : '#334155';
+  // The dashes flow along what leads on from the assumptions, or else along the edges of the selected concept
+  const selectedId: string | undefined = selectedConcept?.concept?.id;
+  const shownEdges = useMemo(() => !assuming && !selectedId ? edges : edges.map((edge) => {
+    const onPath = assuming ? whatIf.path.has(edge.id) : edge.source === selectedId || edge.target === selectedId;
+    const color = onPath ? 'var(--accent-primary)' : 'var(--edge)';
     return {
       ...edge,
       animated: onPath,
       zIndex: onPath ? 1 : 0,
-      style: { stroke: color, strokeWidth: onPath ? 3 : 1.5 },
+      style: { stroke: color, strokeWidth: onPath ? 2 : 1.5, opacity: onPath ? 1 : 0.5 },
       markerEnd: { type: MarkerType.ArrowClosed, color },
     };
-  }), [edges, assuming, whatIf]);
+  }), [edges, assuming, whatIf, selectedId]);
 
   const retentionCounts = useMemo(() => {
     const counts: Record<RetentionRisk | 'unavailable', number> = { healthy: 0, warning: 0, high: 0, unavailable: 0 };
@@ -229,10 +227,14 @@ export default function GraphPage() {
   };
 
   const clearSelection = () => setSelectedConcept(null);
-  const selectedState = conceptsById.get(selectedConcept?.concept?.id);
+  const selectedState = selectedId ? conceptsById.get(selectedId) : undefined;
+  const askable = selectedState && !hasMastered(selectedState) ? selectedState : undefined;
 
   return (
-    <div className="w-full h-full relative bg-slate-950">
+    <div className="@container relative h-full w-full">
+      <HeaderActions>
+        <button type="button" onClick={() => flow?.fitView({ ...fitAll(), duration: 300 })} className="btn-secondary max-sm:hidden"><Maximize className="h-4 w-4" /> Fit view</button>
+      </HeaderActions>
       <GraphSimulationContext.Provider value={graphSimulation}>
       <ReactFlow
         nodes={nodes}
@@ -240,44 +242,39 @@ export default function GraphPage() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick}
+        onPaneClick={clearSelection}
         onInit={setFlow}
         nodeTypes={nodeTypes}
-        fitView
-        className="bg-slate-950"
+        minZoom={0.08}
       >
-        <Background color="#1e293b" gap={20} size={1.5} />
-        <Controls className="bg-slate-900 border-slate-800 fill-slate-300" />
-        <MiniMap 
-          nodeColor="#6366f1" 
-          maskColor="rgba(2, 6, 23, 0.8)" 
-          className="bg-slate-900 border border-slate-800 rounded-lg" 
+        <FitToLayout layout={layout} options={fitOptions} />
+        <Background variant={BackgroundVariant.Dots} color="var(--canvas-dot)" gap={22} size={1.5} />
+        <Controls position="bottom-right" showInteractive={false} className="!mb-7 max-sm:!hidden" />
+        <MiniMap
+          position="bottom-right"
+          pannable
+          nodeColor="var(--none-bar)"
+          nodeBorderRadius={12}
+          maskColor="color-mix(in srgb, var(--bg-subtle) 75%, transparent)"
+          className="!mb-7 !mr-14 hidden !h-24 !w-36 overflow-hidden rounded-lg border @6xl:block"
         />
-        
-        <Panel position="top-left" className="bg-slate-900/80 backdrop-blur-md p-4 rounded-xl border border-slate-800 shadow-xl m-4 w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100%-13rem)] overflow-y-auto custom-scrollbar">
-          <h2 className="text-sm font-bold text-slate-300 uppercase tracking-widest mb-4 flex items-center gap-2">
-            <LayoutDashboard className="w-4 h-4" /> Graph Controls
-          </h2>
-          
-          <div className="mb-4">
-            <label className="block text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wider">Search Concepts</label>
-            <input
-              type="text"
-              placeholder="E.g., Deadlock, Mutex..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 transition-colors"
-            />
-          </div>
-          
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wider">Filter by Domain</label>
-            <div className="flex flex-wrap gap-2">
-              {domains.map(d => (
-                <button
-                  key={d}
-                  onClick={() => setFilterDomain(d)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${filterDomain === d ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/20" : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200 border border-slate-700"}`}
-                >
+
+        <Panel position="top-left" className="!m-3 flex max-h-[calc(100%-15rem)] w-[min(360px,calc(100vw-1.5rem))] flex-col gap-2 overflow-y-auto sm:!m-4">
+          <div className="glass p-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
+              <input
+                type="search"
+                aria-label="Search concepts"
+                placeholder="Find a concept"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="field !pl-8"
+              />
+            </div>
+            <div role="group" aria-label="Filter by domain" className="mt-2 flex flex-wrap gap-1">
+              {domains.map((d) => (
+                <button key={d} type="button" aria-pressed={filterDomain === d} onClick={() => setFilterDomain(d)} className={`h-7 px-2.5 text-xs ${navItem(filterDomain === d)}`}>
                   {d}
                 </button>
               ))}
@@ -294,78 +291,86 @@ export default function GraphPage() {
           )}
         </Panel>
 
-        <Panel position="bottom-center" className="m-4">
+        {/* Narrow: one column at the bottom. Wide: the legend in the corner, the dock in the centre */}
+        <div className="pointer-events-none absolute inset-x-3 bottom-7 z-[5] flex flex-col items-start gap-2 *:pointer-events-auto @6xl:inset-x-4 @6xl:items-center">
+          <div className="@6xl:absolute @6xl:bottom-0 @6xl:left-0"><GraphLegend dayOffset={simulation.dayOffset} assuming={assuming} /></div>
           <ForecastControls
             dayOffset={simulation.dayOffset}
             assuming={assuming}
             counts={retentionCounts}
+            unlocked={idsInState(whatIf, 'unlocked').length}
+            selected={askable}
+            selectedAssumed={askable !== undefined && simulation.assumed.has(askable.id)}
             onDayChange={(day) => dispatch({ type: 'set-day', day })}
+            onToggleSelected={() => askable && toggleMastered(askable.id)}
             onReset={() => dispatch({ type: 'reset' })}
           />
-        </Panel>
+        </div>
 
+        {loading && (
+          <Panel position="top-center" className="glass !mt-24 flex items-center gap-2 px-4 py-3 text-[13px] text-ink-2" role="status">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading the graph
+          </Panel>
+        )}
         {loadError && (
-          <Panel position="top-center" className="m-4 rounded-xl border border-rose-500/40 bg-slate-900 px-4 py-3 text-sm text-slate-200" role="alert">
-            The concept graph could not be loaded. Check that the backend is running, then reload the page.
+          <Panel position="top-center" className="!mt-24">
+            <Notice tone="risk" icon={CircleAlert} role="alert">
+              The concept graph could not be loaded. Check that the backend is running, then reload the page.
+            </Notice>
+          </Panel>
+        )}
+        {!loading && !loadError && visibleConcepts.length === 0 && (
+          <Panel position="top-center" className="glass !mt-24 px-4 py-3 text-[13px] text-ink-2">
+            {concepts.length === 0 ? 'There are no concepts yet. Add material to your library first.' : 'No concept matches this search and domain.'}
           </Panel>
         )}
 
         {selectedConcept && (
-          <Panel position="top-right" className="m-4 w-96 max-w-[calc(100vw-2rem)] bg-slate-900/90 backdrop-blur-xl border border-slate-700/50 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="flex items-center justify-between p-5 border-b border-slate-800 bg-slate-950/50">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-indigo-500/20 rounded-lg">
-                  <Network className="w-5 h-5 text-indigo-400" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-extrabold text-white leading-tight">{selectedConcept.concept.name}</h2>
-                  <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 bg-slate-800 px-2 py-0.5 rounded-sm">{selectedConcept.concept.domain}</span>
+          <Panel position="top-right" className="glass !m-3 flex max-h-[calc(100%-1.5rem)] w-[min(360px,calc(100vw-1.5rem))] flex-col overflow-hidden sm:!m-4 sm:max-h-[calc(100%-12rem)]">
+            <div className="flex items-start justify-between gap-3 border-b px-4 py-3">
+              <div className="min-w-0">
+                <h2 className="text-[15px] font-semibold tracking-tight">{selectedConcept.concept.name}</h2>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <Badge>{selectedConcept.concept.domain}</Badge>
+                  <StatusBadge status={confidence[selectedConcept.concept.id] || 'ORPHAN'} label={CONFIDENCE_STYLE[confidence[selectedConcept.concept.id] || 'ORPHAN']?.label} />
                 </div>
               </div>
-              <button onClick={clearSelection} aria-label="Close details" className="p-2 hover:bg-slate-800 rounded-full text-slate-400 hover:text-white transition-colors">
-                <X className="w-5 h-5" />
-              </button>
+              <button type="button" onClick={clearSelection} aria-label="Close details" className="btn-ghost btn-icon btn-sm"><X className="h-4 w-4" /></button>
             </div>
-            
-            <div className="p-5 overflow-y-auto custom-scrollbar">
-              <div className="mb-6">
-                <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Description</h3>
-                <p className="text-sm text-slate-300 leading-relaxed bg-slate-950/50 p-4 rounded-xl border border-slate-800/50">{selectedConcept.concept.description}</p>
-              </div>
+
+            <div className="space-y-5 overflow-y-auto p-4">
+              {selectedConcept.concept.description && <p className="text-[13px] leading-relaxed text-ink-2">{selectedConcept.concept.description}</p>}
 
               {selectedState && <LearningStatePanel concept={selectedState} simulation={graphSimulation} />}
 
               {selectedConcept.prerequisites && selectedConcept.prerequisites.length > 0 && (
-                <div className="mb-6">
-                  <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 flex items-center gap-2"><Layers className="w-3.5 h-3.5" /> Prerequisites</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedConcept.prerequisites.map((p: any) => (
-                      <span key={p.id} className="bg-slate-800 border border-slate-700 text-slate-300 px-2.5 py-1 rounded-md text-xs font-medium hover:border-indigo-500 transition-colors cursor-pointer">{p.name}</span>
-                    ))}
+                <section>
+                  <h3 className="label-text">Prerequisites</h3>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {selectedConcept.prerequisites.map((p: any) => <Badge key={p.id}>{p.name}</Badge>)}
                   </div>
-                </div>
+                </section>
               )}
 
               {selectedConcept?.resources && selectedConcept.resources.length > 0 && (
-                <div className="mb-2">
-                  <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 flex items-center gap-2"><BookOpen className="w-3.5 h-3.5" /> Learning Resources</h3>
-                  <ul className="space-y-3">
+                <section>
+                  <h3 className="label-text">Learning resources</h3>
+                  <ul className="-mx-2 mt-1">
                     {selectedConcept.resources.map((r: any) => (
                       <li key={r.id}>
-                        <Link to={`/resources/${r.id}`} className="group flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3 hover:bg-slate-800 hover:border-indigo-500/50 transition-all shadow-sm hover:shadow-indigo-500/10">
-                          <div className="p-1.5 bg-emerald-500/10 rounded-md border border-emerald-500/20 mt-0.5">
-                            <FileText className="w-4 h-4 text-emerald-400" />
-                          </div>
-                          <div className="flex-1">
-                            <div className="font-bold text-sm text-slate-200 group-hover:text-indigo-400 transition-colors mb-0.5">{r.title}</div>
-                            <div className="text-[10px] font-bold tracking-wider uppercase text-slate-500">{r.resourceType} • {r.difficulty}</div>
-                          </div>
+                        <Link to={`/resources/${r.id}`} className="flex items-center gap-2.5 rounded-lg px-2 py-2 transition-colors duration-150 hover:bg-subtle">
+                          <FileText className="h-4 w-4 shrink-0 text-ink-3" />
+                          <span className="min-w-0">
+                            <span className="block truncate text-[13px] font-medium">{r.title}</span>
+                            <span className="block text-xs text-ink-3">{humanize(r.resourceType)}, {(r.difficulty || '').toLowerCase()}</span>
+                          </span>
                         </Link>
                       </li>
                     ))}
                   </ul>
-                </div>
+                </section>
               )}
+              <Link to={`/learn?concept=${encodeURIComponent(selectedConcept.concept.id)}`} className="btn-secondary w-full">See the path to this concept</Link>
             </div>
           </Panel>
         )}

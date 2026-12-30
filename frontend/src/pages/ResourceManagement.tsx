@@ -1,12 +1,28 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { Search, Plus, Filter, Trash, FileText, Video, Book, FileCode, Library, ChevronRight, X, UploadCloud, Folder, Globe, Download } from 'lucide-react';
+import { CircleAlert, Download, FileUp, Folder, FolderInput, Globe, Library, Search, Trash2, UploadCloud } from 'lucide-react';
+import { FileTypeBadge } from '../components/FileTypeBadge';
+import { HeaderActions } from '../components/shell';
+import { Count, EmptyState, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Spinner } from '../components/kit';
+import { navItem, segment, segmentGroup } from '../components/ui';
+
+const ACCEPTED = '.pdf,.txt,.md,.docx,.pptx';
+const TOPIC_SUGGESTIONS = ['Databases', 'Operating Systems', 'Computer Networks', 'Data Structures', 'Algorithms', 'Cybersecurity', 'General'];
+
+const fileSize = (bytes: number) => (bytes < 1_048_576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`);
 
 export default function ResourceManagement() {
   const [resources, setResources] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const showUploadModal = params.has('upload'); // other pages link to it
+  const setShowUploadModal = (show: boolean) => setParams(show ? { upload: '1' } : {}, { replace: true });
+  const [file, setFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [moving, setMoving] = useState<{ id: string; title: string; topic: string } | null>(null);
   const [uploadMode, setUploadMode] = useState<'file' | 'url'>('file');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ stage: string; processed: number; total: number } | null>(null);
@@ -22,29 +38,37 @@ export default function ResourceManagement() {
     topic: 'AUTO'
   });
 
+  // An upload goes on after the page was left. It must not lead the user back here when it is done.
+  const mounted = useRef(true);
   useEffect(() => {
+    mounted.current = true;
     fetchResources();
+    return () => { mounted.current = false; };
   }, []);
 
   
   const handleDelete = async (id: string) => {
     if (!window.confirm('Are you sure you want to delete this resource and all its sections and chunks?')) return;
+    setError(null);
     try {
       await axios.delete(`/api/resources/${id}`);
       setResources(resources.filter(r => r.id !== id));
-    } catch (e) {
-      alert('Failed to delete resource');
+    } catch (err) {
+      setError(reasonOf(err, 'The resource could not be removed. Please try again.'));
     }
   };
 
-  const handleMoveTopic = async (id: string, currentTopic: string) => {
-    const nextTopic = window.prompt('Move resource to topic folder:', currentTopic || 'General');
-    if (!nextTopic || !nextTopic.trim() || nextTopic.trim() === currentTopic) return;
+  const handleMoveTopic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextTopic = moving?.topic.trim();
+    if (!moving || !nextTopic) return;
+    setError(null);
     try {
-      const res = await axios.patch(`/api/resources/${id}/topic`, { topic: nextTopic.trim() });
-      setResources(resources.map(r => (r.id === id ? res.data : r)));
-    } catch (e) {
-      alert('Failed to move topic folder');
+      const res = await axios.patch(`/api/resources/${moving.id}/topic`, { topic: nextTopic });
+      setResources(resources.map(r => (r.id === moving.id ? res.data : r)));
+      setMoving(null);
+    } catch (err) {
+      setError(reasonOf(err, 'The resource could not be moved. Please try again.'));
     }
   };
 
@@ -87,7 +111,7 @@ export default function ResourceManagement() {
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error(err);
-      alert('Failed to export topic cheat-sheet.');
+      setError(reasonOf(err, 'The cheat-sheet could not be exported. Please try again.'));
     }
   };
 
@@ -95,8 +119,10 @@ export default function ResourceManagement() {
     try {
       const res = await axios.get('/api/resources');
       setResources(res.data);
+      setFailed(false);
     } catch (err) {
       console.error(err);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -104,12 +130,9 @@ export default function ResourceManagement() {
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (uploadMode === 'file' && !fileInputRef.current?.files?.[0]) {
-        alert("Please select a file to upload.");
-        return;
-    }
-    if (uploadMode === 'url' && !uploadForm.url.trim()) {
-        alert("Please enter a website URL.");
+    setError(null);
+    if (uploadMode === 'file' && !file) {
+        setError('Choose a file first.');
         return;
     }
 
@@ -124,9 +147,8 @@ export default function ResourceManagement() {
                 topic: uploadForm.topic
             });
         } else {
-            const file = fileInputRef.current!.files![0];
             const formData = new FormData();
-            formData.append('file', file);
+            formData.append('file', file!);
             formData.append('title', uploadForm.title);
             formData.append('description', uploadForm.description);
             formData.append('difficulty', uploadForm.difficulty);
@@ -160,309 +182,197 @@ export default function ResourceManagement() {
                 }, 800);
             });
         }
+        if (!mounted.current) return;
         setShowUploadModal(false);
+        setFile(null);
         setUploadProgress(null);
         setUploadForm({ url: '', title: '', description: '', difficulty: 'Intermediate', topic: 'AUTO' });
         fetchResources(); // Refresh list
     } catch (err) {
         console.error(err);
         setUploadProgress(null);
-        alert(uploadMode === 'url' ? "Failed to import website URL." : "Failed to upload file.");
+        const reason = err instanceof Error && !axios.isAxiosError(err) ? err.message : null; // from the job
+        setError(reason || reasonOf(err, uploadMode === 'url' ? 'The website could not be imported. Please try again.' : 'The file could not be processed. Please try again.'));
     } finally {
         setUploading(false);
     }
   };
 
-  const getIcon = (type: string) => {
-    switch (type) {
-      case 'VIDEO':
-      case 'NPTEL_LECTURE': return <Video className="w-5 h-5 text-rose-400" />;
-      case 'PDF':
-      case 'DOCX':
-      case 'PPTX':
-      case 'TEXT':
-      case 'MARKDOWN':
-      case 'DOCUMENTATION': return <FileText className="w-5 h-5 text-sky-400" />;
-      case 'BOOK': return <Book className="w-5 h-5 text-amber-400" />;
-      case 'GITHUB':
-      case 'CODING_PROBLEM': return <FileCode className="w-5 h-5 text-emerald-400" />;
-      default: return <Library className="w-5 h-5 text-indigo-400" />;
-    }
+  const topics = Array.from(new Set(resources.map(r => r.topic || 'General'))).sort();
+  const query = searchQuery.trim().toLowerCase();
+  const shown = resources
+    .filter(r => selectedTopic === 'ALL' || (r.topic || 'General') === selectedTopic)
+    .filter(r => [r.title, r.topic, r.description].some((text) => (text || '').toLowerCase().includes(query)));
+
+  const openUpload = () => { setError(null); setShowUploadModal(true); };
+  const pickFile = (picked?: File) => {
+    if (!picked) return;
+    const known = ACCEPTED.split(',').some((extension) => picked.name.toLowerCase().endsWith(extension));
+    setFile(known ? picked : null);
+    setError(known ? null : 'This type of file cannot be read. Choose a PDF, DOCX, PPTX, MD or TXT file.');
   };
+  const dropZone = {
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); setDragging(true); },
+    onDragLeave: () => setDragging(false),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setDragging(false);
+      if (uploading) return;
+      if (!showUploadModal) setShowUploadModal(true);
+      setUploadMode('file');
+      pickFile(e.dataTransfer.files[0]);
+    },
+  };
+  const progressPct = uploadProgress && uploadProgress.total > 0 ? Math.min(100, Math.round((uploadProgress.processed / uploadProgress.total) * 100)) : null;
 
   return (
-    <div className="p-8 h-full overflow-y-auto bg-slate-950">
-      <div className="max-w-7xl mx-auto">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-white mb-1">Resource Library</h1>
-            <p className="text-slate-400 text-sm">Manage learning materials, PDFs, and external links mapping to the Knowledge Graph.</p>
-          </div>
-          <button 
-            onClick={() => setShowUploadModal(true)}
-            className="flex items-center gap-2 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 text-white px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-indigo-500/25 transition-all transform hover:scale-105"
-          >
-            <Plus className="w-4 h-4" /> Upload Material
-          </button>
-        </div>
+    <Page>
+      <HeaderActions>
+        <button onClick={openUpload} aria-label="Add material" className="btn-primary"><UploadCloud className="h-4 w-4" /><span className="max-sm:hidden">Add material</span></button>
+      </HeaderActions>
 
-        <div className="flex flex-col sm:flex-row gap-4 mb-5">
-          <div className="flex-1 relative group">
-            <Search className="w-5 h-5 absolute left-4 top-3 text-slate-500 group-focus-within:text-indigo-400 transition-colors" />
-            <input 
-              type="text" 
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search resources by title, topic, or description..." 
-              className="w-full bg-slate-900/50 border border-slate-800 rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all text-slate-200 placeholder-slate-500 shadow-inner" 
-            />
-          </div>
-          <button onClick={() => setSelectedTopic('ALL')} className="flex items-center gap-2 bg-slate-900 border border-slate-800 hover:bg-slate-800 hover:border-slate-700 text-slate-300 px-5 py-3 rounded-xl font-medium transition-all">
-            <Filter className="w-4 h-4" /> {selectedTopic === 'ALL' ? 'All Topics' : selectedTopic}
-          </button>
-        </div>
+      {error && !showUploadModal && !moving && <Notice tone="risk" icon={CircleAlert} role="alert">{error}</Notice>}
+      {uploading && !showUploadModal && (
+        <Notice tone="accent" role="status">
+          <span className="flex items-center gap-2"><Spinner /> {uploadProgress?.stage ?? 'Processing'} {progressPct !== null && <span className="mono-metric">{progressPct}%</span>}</span>
+        </Notice>
+      )}
+      {failed && <LoadError what="Your library" onRetry={() => { setLoading(true); fetchResources(); }} />}
 
-        {/* Topic Folder Pills */}
-        {(() => {
-          const topics = Array.from(new Set(resources.map(r => r.topic || 'General'))).sort();
-          if (topics.length === 0) return null;
-          return (
-            <div className="flex flex-wrap items-center gap-2 mb-8">
-              <button
-                onClick={() => setSelectedTopic('ALL')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border ${selectedTopic === 'ALL' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900/60 text-slate-400 border-slate-800 hover:text-white'}`}
-              >
-                All ({resources.length})
+      <button
+        type="button" onClick={openUpload} {...dropZone}
+        className={`flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-xl border border-dashed px-6 py-6 text-center text-[13px] transition-colors duration-150 ${dragging && !showUploadModal ? 'border-accent bg-accent-tint' : 'border-strong hover:border-accent hover:bg-surface'}`}
+      >
+        <UploadCloud className="h-5 w-5 text-ink-3" />
+        <span><span className="font-medium">Drop a file here</span>, or choose one. <span className="text-ink-3">PDF, DOCX, PPTX, MD, TXT or a website.</span></span>
+      </button>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
+          <input type="search" aria-label="Search the library" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Title, topic or description" className="field !pl-8" />
+        </div>
+        {topics.length > 0 && (
+          <div role="group" aria-label="Topic folders" className="flex min-w-0 max-w-full flex-1 gap-1 overflow-x-auto">
+            <button aria-pressed={selectedTopic === 'ALL'} onClick={() => setSelectedTopic('ALL')} className={`h-8 px-3 text-[13px] ${navItem(selectedTopic === 'ALL')}`}>All <Count>{resources.length}</Count></button>
+            {topics.map(t => (
+              <button key={t} aria-pressed={selectedTopic === t} onClick={() => setSelectedTopic(t)} className={`h-8 px-3 text-[13px] ${navItem(selectedTopic === t)}`}>
+                <Folder className="h-3.5 w-3.5" /> {t} <Count>{resources.filter(r => (r.topic || 'General') === t).length}</Count>
               </button>
-              {topics.map(t => (
-                <button
-                  key={t}
-                  onClick={() => setSelectedTopic(t)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border ${selectedTopic === t ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900/60 text-slate-400 border-slate-800 hover:text-white'}`}
-                >
-                  <Folder className="w-3.5 h-3.5" />
-                  {t} ({resources.filter(r => (r.topic || 'General') === t).length})
-                </button>
-              ))}
-              {selectedTopic !== 'ALL' && (
-                <button
-                  onClick={() => handleExportTopicCheatSheet(selectedTopic)}
-                  className="ml-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 transition-all"
-                >
-                  <Download className="w-3.5 h-3.5" /> Export {selectedTopic} Cheat-Sheet (.md)
-                </button>
-              )}
-            </div>
-          );
-        })()}
-
-        {loading ? (
-          <div className="flex justify-center items-center py-20">
-            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-500"></div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {resources
-              .filter(r => selectedTopic === 'ALL' || (r.topic || 'General') === selectedTopic)
-              .filter(r => {
-                const q = searchQuery.trim().toLowerCase();
-                if (!q) return true;
-                return (
-                  (r.title || '').toLowerCase().includes(q) ||
-                  (r.topic || '').toLowerCase().includes(q) ||
-                  (r.description || '').toLowerCase().includes(q)
-                );
-              })
-              .map((r) => (
-              <div key={r.id} className="group relative bg-slate-900/50 backdrop-blur-sm border border-slate-800 rounded-2xl p-6 flex flex-col hover:bg-slate-800/80 hover:border-slate-700 transition-all duration-300 hover:shadow-xl hover:shadow-indigo-500/5">
-                <div className="absolute top-4 right-4 flex gap-1.5">
-                  <button
-                    onClick={(e) => { e.preventDefault(); handleDelete(r.id); }}
-                    title="Remove resource"
-                    className="inline-flex items-center gap-1 px-2 py-1 bg-slate-800/90 border border-slate-700 rounded-md text-xs text-slate-300 hover:text-rose-400 hover:border-rose-500/40 hover:bg-slate-700 transition-colors"
-                  >
-                    <Trash className="w-3.5 h-3.5" />
-                    <span>Remove</span>
-                  </button>
-                </div>
-                
-                <div className="flex items-center gap-2 flex-wrap mb-4">
-                  <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 shadow-inner">
-                    {getIcon(r.resourceType)}
-                  </div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 bg-slate-950 px-2 py-1 rounded-md border border-slate-800/60">
-                    {r.resourceType}
-                  </span>
-                  <button
-                    onClick={(e) => { e.preventDefault(); handleMoveTopic(r.id, r.topic || 'General'); }}
-                    title="Move to another topic folder"
-                    className="flex items-center gap-1 text-xs font-semibold text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded-md border border-indigo-500/20 transition-colors"
-                  >
-                    <Folder className="w-3 h-3" /> {r.topic || 'General'}
-                  </button>
-                </div>
-
-                <Link to={/resources/ + r.id} className="text-lg font-bold text-slate-100 mb-2 leading-tight group-hover:text-indigo-400 transition-colors line-clamp-2">
-                  {r.title}
-                </Link>
-                
-                <p className="text-sm text-slate-400 line-clamp-3 mb-5 flex-1 leading-relaxed">
-                  {r.description}
-                </p>
-
-                <div className="flex flex-col gap-3 mt-auto pt-4 border-t border-slate-800/60">
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-500">{r.difficulty}</span>
-                    <span className="text-slate-500">{r.source}</span>
-                  </div>
-                  <Link to={/resources/ + r.id} className="flex items-center justify-between bg-indigo-500/10 text-indigo-400 px-4 py-2 rounded-lg text-sm font-semibold group-hover:bg-indigo-500 group-hover:text-white transition-all">
-                    View Structure
-                    <ChevronRight className="w-4 h-4" />
-                  </Link>
-                </div>
-              </div>
             ))}
           </div>
         )}
+        {selectedTopic !== 'ALL' && (
+          <button onClick={() => handleExportTopicCheatSheet(selectedTopic)} className="btn-secondary"><Download className="h-4 w-4" /> Export Cheat-Sheet</button>
+        )}
       </div>
 
-      {showUploadModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl relative">
-            <button 
-                onClick={() => setShowUploadModal(false)}
-                className="absolute top-4 right-4 text-slate-400 hover:text-white"
-            >
-                <X className="w-5 h-5" />
-            </button>
-            <h2 className="text-2xl font-bold text-white mb-4 flex items-center gap-2">
-                {uploadMode === 'file' ? <UploadCloud className="text-indigo-400" /> : <Globe className="text-indigo-400" />}
-                Add Learning Material
-            </h2>
-            <div className="flex gap-2 mb-5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                    type="button"
-                    onClick={() => setUploadMode('file')}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-semibold transition-all ${uploadMode === 'file' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                >
-                    <UploadCloud className="w-4 h-4" /> Upload File
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setUploadMode('url')}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-semibold transition-all ${uploadMode === 'url' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                >
-                    <Globe className="w-4 h-4" /> Website URL
-                </button>
-            </div>
-            <form onSubmit={handleUploadSubmit} className="space-y-4">
-                {uploadMode === 'file' ? (
-                <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">File (PDF, TXT, MD, DOCX, PPTX)</label>
-                    <input 
-                        type="file" 
-                        ref={fileInputRef} 
-                        accept=".pdf,.txt,.md,.docx,.pptx,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                        required
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-200 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-500/20 file:text-indigo-400 hover:file:bg-indigo-500/30 transition-colors"
-                    />
+      {loading ? (
+        <div role="status" aria-label="Loading" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="skeleton-pulse h-44" />)}</div>
+      ) : shown.length === 0 ? !failed && (
+        resources.length === 0
+          ? <EmptyState icon={Library} title="Your library is empty" action={<button onClick={openUpload} className="btn-primary">Add material</button>}>Everything in EduGraph, from flashcards to answers, is made from what you add here.</EmptyState>
+          : <EmptyState icon={Search} title="Nothing matches" action={<button onClick={() => { setSearchQuery(''); setSelectedTopic('ALL'); }} className="btn-secondary">Show everything</button>} />
+      ) : (
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {shown.map((r) => (
+            <li key={r.id} className="card-surface group relative flex flex-col p-5 transition-colors duration-150 hover:border-strong">
+              <div className="flex items-center justify-between gap-2">
+                <FileTypeBadge type={r.resourceType} source={r.source} />
+                <div className="relative z-[1] flex">
+                  <button onClick={() => { setError(null); setMoving({ id: r.id, title: r.title, topic: r.topic || 'General' }); }} aria-label={`Move ${r.title} to another topic`} title="Move to another topic folder" className="btn-ghost btn-icon btn-sm"><FolderInput className="h-4 w-4" /></button>
+                  <button onClick={() => handleDelete(r.id)} aria-label={`Remove ${r.title}`} title="Remove resource" className="btn-ghost btn-icon btn-sm hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
                 </div>
-                ) : (
-                <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Website URL</label>
-                    <input 
-                        type="url" 
-                        value={uploadForm.url}
-                        onChange={(e) => setUploadForm({...uploadForm, url: e.target.value})}
-                        placeholder="https://example.com/article"
-                        required
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none focus:border-indigo-500"
-                    />
-                </div>
-                )}
-                <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Title (Optional)</label>
-                    <input 
-                        type="text" 
-                        value={uploadForm.title}
-                        onChange={(e) => setUploadForm({...uploadForm, title: e.target.value})}
-                        placeholder="Leave blank to use filename"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-                    />
-                </div>
-                <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Description</label>
-                    <textarea 
-                        value={uploadForm.description}
-                        onChange={(e) => setUploadForm({...uploadForm, description: e.target.value})}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 h-24"
-                    />
-                </div>
-                <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Topic Folder (leave as AUTO or type any topic)</label>
-                    <input
-                        type="text"
-                        list="topic-suggestions"
-                        value={uploadForm.topic}
-                        onChange={(e) => setUploadForm({...uploadForm, topic: e.target.value})}
-                        placeholder="AUTO (or type e.g. Databases, OS, AI)"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-                    />
-                    <datalist id="topic-suggestions">
-                        <option value="AUTO" />
-                        <option value="Databases" />
-                        <option value="Operating Systems" />
-                        <option value="Computer Networks" />
-                        <option value="Data Structures" />
-                        <option value="Algorithms" />
-                        <option value="Cybersecurity" />
-                        <option value="General" />
-                    </datalist>
-                </div>
-                <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Difficulty</label>
-                    <select 
-                        value={uploadForm.difficulty}
-                        onChange={(e) => setUploadForm({...uploadForm, difficulty: e.target.value})}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-                    >
-                        <option value="Beginner">Beginner</option>
-                        <option value="Intermediate">Intermediate</option>
-                        <option value="Advanced">Advanced</option>
-                        <option value="Expert">Expert</option>
-                    </select>
-                </div>
-                {uploading && uploadProgress && (
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
-                        <div className="flex justify-between text-xs text-slate-300">
-                            <span>{uploadProgress.stage}</span>
-                            {uploadProgress.total > 0 && (
-                                <span>{uploadProgress.processed} / {uploadProgress.total}</span>
-                            )}
-                        </div>
-                        <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                            <div
-                                className="h-full bg-indigo-500 transition-all duration-300"
-                                style={{
-                                    width: `${uploadProgress.total > 0 ? Math.min(100, Math.round((uploadProgress.processed / uploadProgress.total) * 100)) : 25}%`
-                                }}
-                            />
-                        </div>
-                    </div>
-                )}
-                <div className="pt-4 flex justify-end gap-3">
-                    <button type="button" onClick={() => setShowUploadModal(false)} className="px-5 py-2.5 rounded-xl font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
-                        Cancel
-                    </button>
-                    <button type="submit" disabled={uploading} className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/50 text-white px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-indigo-500/25 transition-colors">
-                        {uploading ? <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div> : <UploadCloud className="w-4 h-4" />}
-                        {uploading ? 'Processing...' : 'Upload & Process'}
-                    </button>
-                </div>
-            </form>
-          </div>
-        </div>
+              </div>
+              {/* The link covers the card; the buttons above lie on top of it */}
+              <Link to={`/resources/${r.id}`} className="mt-3 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight before:absolute before:inset-0 before:rounded-xl group-hover:text-accent-text">{r.title}</Link>
+              {r.description && <p className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-ink-2">{r.description}</p>}
+              <div className="mt-auto flex items-center justify-between gap-3 pt-4 text-xs text-ink-3">
+                <span className="flex min-w-0 items-center gap-1.5"><Folder className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{r.topic || 'General'}</span></span>
+                <span className="shrink-0">{r.difficulty}{r.concepts?.length > 0 && `, ${r.concepts.length} concepts`}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-    </div>
+
+      <datalist id="topic-suggestions">
+        <option value="AUTO" />
+        {[...new Set([...topics, ...TOPIC_SUGGESTIONS])].map((t) => <option key={t} value={t} />)}
+      </datalist>
+
+      {moving && (
+        <Modal title="Move to another topic" onClose={() => { setMoving(null); setError(null); }}>
+          <form onSubmit={handleMoveTopic} className="space-y-4">
+            <Labeled label={`Topic folder of “${moving.title}”`}>
+              <input type="text" required autoFocus value={moving.topic} onChange={(e) => setMoving({ ...moving, topic: e.target.value })} className="field" />
+            </Labeled>
+            <div className="flex flex-wrap gap-1.5">
+              {topics.map((t) => <button key={t} type="button" onClick={() => setMoving({ ...moving, topic: t })} className="btn-secondary btn-sm"><Folder className="h-3.5 w-3.5" /> {t}</button>)}
+            </div>
+            {error && <Notice tone="risk" role="alert">{error}</Notice>}
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => { setMoving(null); setError(null); }} className="btn-ghost">Cancel</button><button type="submit" className="btn-primary">Move</button></div>
+          </form>
+        </Modal>
+      )}
+
+      {showUploadModal && (
+        <Modal title="Add material" onClose={() => { setShowUploadModal(false); setError(null); }}>
+          <form onSubmit={handleUploadSubmit} className="space-y-4">
+            <div className={`${segmentGroup} w-full`}>
+              <button type="button" aria-pressed={uploadMode === 'file'} disabled={uploading} onClick={() => setUploadMode('file')} className={`flex-1 ${segment(uploadMode === 'file')}`}><FileUp className="h-4 w-4" /> File</button>
+              <button type="button" aria-pressed={uploadMode === 'url'} disabled={uploading} onClick={() => setUploadMode('url')} className={`flex-1 ${segment(uploadMode === 'url')}`}><Globe className="h-4 w-4" /> Website</button>
+            </div>
+            {uploadMode === 'file' ? (
+              <label
+                {...dropZone}
+                className={`flex cursor-pointer flex-col items-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors duration-150 focus-within:border-accent ${dragging ? 'border-accent bg-accent-tint' : 'border-strong hover:border-accent'}`}
+              >
+                <UploadCloud className="h-5 w-5 text-ink-3" />
+                <span className="mt-2.5 max-w-full truncate text-sm font-medium">{file ? file.name : 'Drop a file here, or choose one'}</span>
+                <span className="mt-0.5 text-xs tabular-nums text-ink-3">{file ? `${fileSize(file.size)}, choose another to replace it` : 'PDF, DOCX, PPTX, MD or TXT'}</span>
+                <input type="file" ref={fileInputRef} accept={ACCEPTED} disabled={uploading} onChange={(e) => pickFile(e.target.files?.[0])} className="sr-only" />
+              </label>
+            ) : (
+              <Labeled label="Address of the page">
+                <input type="url" required value={uploadForm.url} onChange={(e) => setUploadForm({...uploadForm, url: e.target.value})} placeholder="https://example.com/article" className="field" />
+              </Labeled>
+            )}
+            <Labeled label="Title (optional)">
+              <input type="text" value={uploadForm.title} onChange={(e) => setUploadForm({...uploadForm, title: e.target.value})} placeholder={uploadMode === 'file' ? 'The name of the file' : 'The title of the page'} className="field" />
+            </Labeled>
+            <div className="grid grid-cols-2 gap-4">
+              <Labeled label="Topic folder">
+                <input type="text" list="topic-suggestions" value={uploadForm.topic} onChange={(e) => setUploadForm({...uploadForm, topic: e.target.value})} placeholder="AUTO finds one" className="field" />
+              </Labeled>
+              <Labeled label="Difficulty">
+                <select value={uploadForm.difficulty} onChange={(e) => setUploadForm({...uploadForm, difficulty: e.target.value})} className="field">
+                  {['Beginner', 'Intermediate', 'Advanced', 'Expert'].map((level) => <option key={level} value={level}>{level}</option>)}
+                </select>
+              </Labeled>
+            </div>
+            <Labeled label="Description (optional)">
+              <textarea rows={2} value={uploadForm.description} onChange={(e) => setUploadForm({...uploadForm, description: e.target.value})} className="field" />
+            </Labeled>
+            {uploading && uploadProgress && (
+              <div role="status" className="rounded-lg bg-subtle px-4 py-3">
+                <div className="mb-2 flex justify-between gap-3 text-[13px]">
+                  <span>{uploadProgress.stage}</span>
+                  {uploadProgress.total > 0 && <span className="mono-metric text-ink-2">{uploadProgress.processed} / {uploadProgress.total}</span>}
+                </div>
+                <div className="rounded-full bg-surface">
+                  <Meter label="Processing" parts={[{ value: progressPct ?? 8, tone: 'accent', label: 'Done' }]} />
+                </div>
+              </div>
+            )}
+            {error && <Notice tone="risk" role="alert">{error}</Notice>}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => { setShowUploadModal(false); setError(null); }} className="btn-ghost">{uploading ? 'Hide' : 'Cancel'}</button>
+              <button type="submit" disabled={uploading} className="btn-primary">{uploading && <Spinner />}{uploading ? 'Processing' : 'Add to the library'}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </Page>
   );
 }

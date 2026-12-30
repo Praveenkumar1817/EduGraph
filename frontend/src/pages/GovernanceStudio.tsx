@@ -1,19 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import {
-  ShieldAlert,
-  GraduationCap,
-  FileCheck2,
-  UploadCloud,
-  CheckCircle2,
-  AlertTriangle,
-  Plus,
-  Trash,
-  Download,
-  Lock,
-  Layers,
-  Printer
+  CircleAlert, CircleCheck, Download, FileCheck2, GraduationCap, Layers, Lock, Plus, Printer, Quote, Scale, Trash2, TriangleAlert, UploadCloud,
 } from 'lucide-react';
+import { HeaderActions } from '../components/shell';
+import {
+  Badge, Card, Count, EmptyState, Kpi, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Skeleton, Spinner, StatusBadge, toneOf, type Tone,
+} from '../components/kit';
+
+/** Marks or questions per unit, outcome or level, as bars on one scale */
+function Distribution({ title, values, unit, tone, empty }: { title: string; values?: Record<string, number>; unit: string; tone: Tone; empty: string }) {
+  const entries = Object.entries(values || {});
+  const highest = Math.max(1, ...entries.map(([, value]) => value));
+  return (
+    <div>
+      <h3 className="text-[13px] font-semibold">{title}</h3>
+      {entries.length === 0 ? <p className="mt-2 text-[13px] text-ink-2">{empty}</p> : (
+        <ul className="mt-3 space-y-2.5">
+          {entries.map(([name, value]) => (
+            <li key={name}>
+              <div className="mb-1 flex justify-between gap-3 text-[13px]"><span className="min-w-0 truncate text-ink-2" title={name}>{name}</span><span className="mono-metric shrink-0 font-medium">{value}{unit}</span></div>
+              <Meter label={name} total={highest} parts={[{ value, tone, label: title }]} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export default function GovernanceStudio() {
   const [courses, setCourses] = useState<any[]>([]);
@@ -40,6 +54,8 @@ export default function GovernanceStudio() {
   const examFileRef = useRef<HTMLInputElement>(null);
   const [auditing, setAuditing] = useState(false);
   const [auditResult, setAuditResult] = useState<any>(null);
+  const [coursesState, setCoursesState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [error, setError] = useState<string | null>(null);
 
   const loadCourses = async (selectId?: string) => {
     try {
@@ -51,8 +67,10 @@ export default function GovernanceStudio() {
       } else if (list.length > 0 && !selectedCourseId) {
         setSelectedCourseId(list[0].id);
       }
+      setCoursesState('ready');
     } catch (err) {
       console.error(err);
+      setCoursesState('failed');
     }
   };
 
@@ -67,6 +85,7 @@ export default function GovernanceStudio() {
       setCourseDetails(res.data);
     } catch (err) {
       console.error(err);
+      setError(reasonOf(err, 'The course could not be loaded. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -86,6 +105,7 @@ export default function GovernanceStudio() {
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreatingCourse(true);
+    setError(null);
     try {
       const fd = new FormData();
       fd.append('courseName', courseName);
@@ -105,7 +125,7 @@ export default function GovernanceStudio() {
       if (res.data?.course?.id) loadDetails(res.data.course.id);
     } catch (err) {
       console.error(err);
-      alert('Failed to create syllabus blueprint.');
+      setError(reasonOf(err, 'The course could not be created. Please try again.'));
     } finally {
       setCreatingCourse(false);
     }
@@ -115,6 +135,7 @@ export default function GovernanceStudio() {
     e.preventDefault();
     if (!selectedCourseId || !materialFileRef.current?.files?.[0]) return;
     setUploadingMaterial(true);
+    setError(null);
     try {
       const fd = new FormData();
       fd.append('section', sectionLabel);
@@ -127,7 +148,7 @@ export default function GovernanceStudio() {
       loadCourses(selectedCourseId);
     } catch (err) {
       console.error(err);
-      alert('Failed to upload lecture material.');
+      setError(reasonOf(err, 'The slides could not be processed. Please try again.'));
     } finally {
       setUploadingMaterial(false);
     }
@@ -137,6 +158,7 @@ export default function GovernanceStudio() {
     e.preventDefault();
     if (!selectedCourseId) return;
     setAuditing(true);
+    setError(null);
     try {
       const fd = new FormData();
       fd.append('minHotPct', String(minHotPct));
@@ -150,7 +172,7 @@ export default function GovernanceStudio() {
       setAuditResult(res.data);
     } catch (err) {
       console.error(err);
-      alert('Failed to audit question paper. Provide questions or upload a PDF/DOCX/TXT.');
+      setError(reasonOf(err, 'The paper could not be audited. Paste the questions, or choose a PDF, DOCX or TXT file.'));
     } finally {
       setAuditing(false);
     }
@@ -165,6 +187,7 @@ export default function GovernanceStudio() {
       loadCourses();
     } catch (err) {
       console.error(err);
+      setError(reasonOf(err, 'The course could not be deleted. Please try again.'));
     }
   };
 
@@ -180,7 +203,7 @@ export default function GovernanceStudio() {
       loadCourses();
     } catch (err) {
       console.error(err);
-      alert('Failed to remove faculty material.');
+      setError(reasonOf(err, 'The material could not be removed. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -188,6 +211,7 @@ export default function GovernanceStudio() {
 
   const handleLoadSampleDemo = async () => {
     setCreatingCourse(true);
+    setError(null);
     try {
       const fd = new FormData();
       fd.append('courseName', 'Operating Systems');
@@ -217,7 +241,7 @@ export default function GovernanceStudio() {
       }
     } catch (err) {
       console.error(err);
-      alert('Failed to load sample OBE demo.');
+      setError(reasonOf(err, 'The sample course could not be loaded. Please try again.'));
     } finally {
       setCreatingCourse(false);
     }
@@ -256,496 +280,251 @@ export default function GovernanceStudio() {
     URL.revokeObjectURL(url);
   };
 
+  const summary = auditResult?.summary;
+  const questions: any[] = auditResult?.questions || [];
+  const outside = questions.filter((q) => q.status === 'OUT_OF_SYLLABUS');
+  const units: any[] = courseDetails?.units || [];
+  const consistency: any[] = courseDetails?.sectionConsistency || [];
+
+  const coursePicker = courses.length > 0 && (
+    <>
+      <select aria-label="Course" value={selectedCourseId} onChange={(e) => setSelectedCourseId(e.target.value)} className="field !h-[34px] md:!w-52">
+        {courses.map((c: any) => <option key={c.id} value={c.id}>{c.code ? `${c.code}: ` : ''}{c.name}</option>)}
+      </select>
+      {selectedCourseId && (
+        <button onClick={() => handleDeleteCourse(selectedCourseId)} aria-label="Delete selected course" title="Delete selected course" className="btn-ghost btn-icon hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
+      )}
+    </>
+  );
+
   return (
-    <div className="p-8 h-full overflow-y-auto bg-slate-950 text-slate-200">
-      <div className="max-w-7xl mx-auto space-y-8">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-white flex items-center gap-3">
-              <GraduationCap className="w-8 h-8 text-indigo-400" />
-              OBE & Confidential Exam Governance Studio
-            </h1>
-            <p className="text-slate-400 text-sm mt-1 flex items-center gap-2">
-              <Lock className="w-3.5 h-3.5 text-emerald-400" />
-              100% offline on-premise auditing — draft question papers are analyzed in memory and never sent to cloud LLMs or saved to the student library.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            {courses.length > 0 && (
-              <select
-                value={selectedCourseId}
-                onChange={(e) => setSelectedCourseId(e.target.value)}
-                className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
-              >
-                {courses.map((c: any) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code ? `${c.code} — ` : ''}{c.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              onClick={() => setShowNewCourse(!showNewCourse)}
-              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-all"
-            >
-              <Plus className="w-4 h-4" /> New Course Syllabus
-            </button>
-            {selectedCourseId && (
-              <button
-                onClick={() => handleDeleteCourse(selectedCourseId)}
-                title="Delete selected course"
-                className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-rose-400"
-              >
-                <Trash className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
+    <Page intro={<><Lock className="mr-1.5 inline h-3.5 w-3.5 text-ok" />Draft papers are read in memory on your own server. They are not sent to a cloud model or saved to the student library.</>}>
+      <HeaderActions>
+        <div className="flex gap-2 max-md:hidden">{coursePicker}</div>
+        <button onClick={() => { setError(null); setShowNewCourse(true); }} aria-label="New course" className="btn-primary"><Plus className="h-4 w-4" /><span className="max-sm:hidden">New course</span></button>
+      </HeaderActions>
+      {courses.length > 0 && <div className="flex gap-2 md:hidden">{coursePicker}</div>}
 
-        {/* New Course Syllabus Form */}
-        {showNewCourse && (
-          <form onSubmit={handleCreateCourse} className="bg-slate-900/60 border border-indigo-500/30 rounded-2xl p-6 space-y-4">
-            <h2 className="text-lg font-bold text-white">Create Course Syllabus Blueprint</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <input
-                type="text"
-                required
-                value={courseName}
-                onChange={(e) => setCourseName(e.target.value)}
-                placeholder="Course Name (e.g. Operating Systems)"
-                className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
-              />
-              <input
-                type="text"
-                value={courseCode}
-                onChange={(e) => setCourseCode(e.target.value)}
-                placeholder="Course Code (e.g. CS301)"
-                className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <textarea
-                value={syllabusText}
-                onChange={(e) => setSyllabusText(e.target.value)}
-                placeholder={"Paste syllabus units (one per line):\nUnit 1: Process Management, Threads, CPU Scheduling\nUnit 2: Process Synchronization, Mutex, Semaphores\nUnit 3: Deadlocks, Prevention, Banker's Algorithm"}
-                className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-200 h-28 focus:outline-none focus:border-indigo-500"
-              />
-              <div className="flex flex-col justify-center bg-slate-950 border border-slate-800 rounded-xl p-4">
-                <label className="text-xs font-semibold text-slate-400 mb-2">Or Upload Syllabus PDF / DOCX / TXT</label>
-                <input
-                  type="file"
-                  ref={syllabusFileRef}
-                  accept=".pdf,.docx,.txt"
-                  className="text-sm text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-500/20 file:text-indigo-300"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowNewCourse(false)} className="px-4 py-2 text-sm text-slate-400 hover:text-white">
-                Cancel
-              </button>
-              <button type="submit" disabled={creatingCourse} className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">
-                {creatingCourse ? 'Building Blueprint...' : 'Save Syllabus Blueprint'}
-              </button>
-            </div>
-          </form>
-        )}
+      {error && !showNewCourse && <Notice tone="risk" icon={CircleAlert} role="alert">{error}</Notice>}
+      {coursesState === 'failed' && <LoadError what="Your courses" onRetry={() => { setCoursesState('loading'); loadCourses(); }} />}
 
-        {!selectedCourseId && !showNewCourse && (
-          <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-10 text-center">
-            <GraduationCap className="w-12 h-12 text-indigo-400 mx-auto mb-3" />
-            <h2 className="text-xl font-bold text-white mb-2">No OBE Course Selected</h2>
-            <p className="text-sm text-slate-400 mb-5">
-              Create a course syllabus blueprint first to track lecture coverage, check Section A vs. Section B slide consistency, and audit confidential exam papers.
-            </p>
-            <button
-              onClick={() => setShowNewCourse(true)}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
-            >
-              + Create Course Syllabus
-            </button>
-            <button
-              onClick={handleLoadSampleDemo}
-              disabled={creatingCourse}
-              className="ml-3 px-5 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-sm font-semibold"
-            >
-              {creatingCourse ? 'Loading...' : 'Load Sample CS301 Demo'}
-            </button>
-          </div>
-        )}
+      {(coursesState === 'loading' || (loading && !courseDetails)) && <Skeleton rows={3} className="h-40" />}
 
-        {courseDetails && (
-          <>
-            {/* Top Grid: Syllabus Coverage & Upload Faculty Slides */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7 bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center justify-between gap-4 mb-4">
-                  <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                    <Layers className="w-5 h-5 text-sky-400" />
-                    Syllabus-to-Lecture Coverage
-                  </h2>
-                  <span className="text-sm font-bold px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                    {courseDetails.coveragePct}% Covered ({courseDetails.coveredUnits}/{courseDetails.totalUnits} Units)
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden mb-5">
-                  <div className="h-full bg-emerald-500 transition-all" style={{ width: `${courseDetails.coveragePct}%` }} />
-                </div>
-                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                  {(courseDetails.units || []).map((u: any) => {
-                    const covered = u.coveredBy && u.coveredBy.length > 0;
-                    return (
-                      <div key={u.id} className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="text-sm font-semibold text-white flex items-center gap-2">
-                              <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-bold">
-                                {u.coCode || `CO${u.unitNumber}`}
-                              </span>
-                              <span>Unit {u.unitNumber}: {u.title}</span>
-                            </div>
-                            {covered && (
-                              <div className="flex flex-wrap gap-1.5 mt-2">
-                                {u.coveredBy.map((cb: any, idx: number) => (
-                                  <span key={idx} className="text-[11px] px-2 py-0.5 rounded bg-slate-900 text-indigo-300 border border-slate-800">
-                                    {cb.section}: {cb.fileName} (p.{cb.pageNumber})
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                          {covered ? (
-                            <span className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Covered
-                            </span>
-                          ) : (
-                            <span className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-amber-400">
-                              <AlertTriangle className="w-3.5 h-3.5" /> Uncovered
-                            </span>
-                          )}
-                        </div>
+      {coursesState === 'ready' && !selectedCourseId && (
+        <EmptyState
+          icon={GraduationCap} title="No course yet"
+          action={
+            <>
+              <button onClick={() => { setError(null); setShowNewCourse(true); }} className="btn-primary"><Plus className="h-4 w-4" /> New course</button>
+              <button onClick={handleLoadSampleDemo} disabled={creatingCourse} className="btn-secondary">{creatingCourse && <Spinner />}{creatingCourse ? 'Loading' : 'Load the CS301 sample'}</button>
+            </>
+          }
+        >
+          Start with a syllabus. You can then see which units your lectures cover, compare the slides of different sections, and audit exam papers.
+        </EmptyState>
+      )}
+
+      {courseDetails && (
+        <>
+          <div className="no-print grid items-start gap-6 lg:grid-cols-12">
+            <Card
+              icon={Layers} title="Syllabus coverage" className="lg:col-span-7"
+              action={<span className="text-[13px] text-ink-2">{courseDetails.coveredUnits} of {courseDetails.totalUnits} units <span className="mono-metric ml-1 font-semibold text-ink">{courseDetails.coveragePct}%</span></span>}
+            >
+              <Meter thick label="Syllabus coverage" parts={[{ value: courseDetails.coveragePct, tone: 'ok', label: 'Covered' }]} />
+              <ul className="-mb-3 mt-4 divide-y">
+                {units.map((u: any) => {
+                  const covered = u.coveredBy && u.coveredBy.length > 0;
+                  return (
+                    <li key={u.id} className="flex items-start gap-3 py-3">
+                      <Badge mono>{u.coCode || `CO${u.unitNumber}`}</Badge>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium leading-snug">Unit {u.unitNumber}: {u.title}</div>
+                        {covered && <p className="mt-1 text-xs leading-relaxed text-ink-3">{u.coveredBy.map((cb: any) => `${cb.section}: ${cb.fileName}, p. ${cb.pageNumber}`).join(' · ')}</p>}
                       </div>
-                    );
-                  })}
+                      {covered ? <Badge tone="ok" icon={CircleCheck}>Covered</Badge> : <Badge tone="warn" icon={TriangleAlert}>Not covered</Badge>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+
+            <Card icon={UploadCloud} title="Lecture slides and notes" className="lg:col-span-5" hint="Add the material of each section. It is mapped to the units, and sections are compared with each other.">
+              <form onSubmit={handleUploadMaterial} className="space-y-4">
+                <Labeled label="Teaching section">
+                  <select value={sectionLabel} onChange={(e) => setSectionLabel(e.target.value)} className="field">
+                    <option value="Section A">Section A</option>
+                    <option value="Section B">Section B</option>
+                    <option value="Section C">Section C</option>
+                  </select>
+                </Labeled>
+                <Labeled label="File (PPTX, PDF, DOCX or TXT)">
+                  <input type="file" ref={materialFileRef} accept=".pptx,.pdf,.docx,.txt" required className="field" />
+                </Labeled>
+                <button type="submit" disabled={uploadingMaterial} className="btn-secondary w-full">{uploadingMaterial && <Spinner />}{uploadingMaterial ? 'Mapping to the syllabus' : 'Upload and map to the syllabus'}</button>
+              </form>
+              {courseDetails.materials?.length > 0 && (
+                <ul className="-mb-2 mt-4 divide-y border-t">
+                  {courseDetails.materials.map((m: any) => (
+                    <li key={`${m.section}/${m.fileName}`} className="flex items-center gap-3 py-2 text-[13px]">
+                      <div className="min-w-0 flex-1"><div className="truncate font-medium">{m.fileName}</div><div className="text-xs tabular-nums text-ink-3">{m.section}, {m.slideCount} pages</div></div>
+                      <button onClick={() => handleDeleteMaterial(m.fileName, m.section)} disabled={loading} aria-label={`Remove ${m.fileName}`} title="Remove material" className="btn-ghost btn-icon btn-sm hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
+
+          <Card
+            icon={FileCheck2} title="Exam paper audit" hint="Checks every question against the syllabus and Bloom's levels, and cites the slides that answer it."
+            action={auditResult && (
+              <span className="no-print flex gap-2">
+                <button onClick={exportAuditMarkdown} className="btn-secondary btn-sm"><Download className="h-3.5 w-3.5" /> Export audit</button>
+                <button onClick={() => window.print()} className="btn-ghost btn-sm"><Printer className="h-3.5 w-3.5" /> Print</button>
+              </span>
+            )}
+          >
+            <form onSubmit={handleAuditExam} className="no-print grid gap-4 md:grid-cols-12">
+              <Labeled label="Draft questions" className="md:col-span-8">
+                <textarea
+                  rows={7} value={examText} onChange={(e) => setExamText(e.target.value)} className="field"
+                  placeholder={"Q1. Explain process state transitions with a neat diagram. [5 Marks]\nQ2. Apply Banker's Algorithm to determine whether the system is in a safe state. [10 Marks]"}
+                />
+              </Labeled>
+              <div className="flex flex-col gap-4 md:col-span-4">
+                <Labeled label="Or a file (PDF, DOCX or TXT)"><input type="file" ref={examFileRef} accept=".pdf,.docx,.txt" className="field" /></Labeled>
+                <Labeled label="Higher-order questions (Apply and above), at least">
+                  <span className="flex items-center gap-2"><input type="number" min={0} max={100} value={minHotPct} onChange={(e) => setMinHotPct(Number(e.target.value))} className="field tabular-nums" /><span className="text-[13px] text-ink-2">%</span></span>
+                </Labeled>
+                <button type="submit" disabled={auditing} className="btn-primary mt-auto w-full">{auditing && <Spinner />}{auditing ? 'Auditing the paper' : 'Audit the paper'}</button>
+              </div>
+            </form>
+
+            {summary && (
+              <div className="mt-6 space-y-8 border-t pt-6">
+                <Notice
+                  tone={summary.blueprintStatus === 'PASS' ? 'ok' : 'risk'} icon={summary.blueprintStatus === 'PASS' ? CircleCheck : TriangleAlert}
+                  title={summary.blueprintStatus === 'PASS' ? 'This paper meets the blueprint' : 'This paper needs a revision'}
+                >
+                  {summary.blueprintWarnings?.length > 0
+                    ? <ul className="mt-1 list-disc space-y-0.5 pl-4">{summary.blueprintWarnings.map((w: string, idx: number) => <li key={idx}>{w}</li>)}</ul>
+                    : <p>Every course outcome is covered, enough questions are of a higher order, and none is outside the syllabus.</p>}
+                </Notice>
+
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <Kpi label="Syllabus alignment" value={`${summary.syllabusAlignmentPct}%`} insight={`${summary.inSyllabusCount} of ${summary.totalQuestions ?? questions.length} questions`} />
+                  <Kpi label="Outside the syllabus" tone={summary.outOfSyllabusCount > 0 ? 'risk' : 'ok'} value={summary.outOfSyllabusCount} insight={summary.outOfSyllabusCount > 0 ? 'Listed below' : 'No question to replace'} />
+                  <Kpi label="Higher-order thinking" tone={summary.hotPct >= summary.targetHotPct ? 'ok' : 'warn'} value={`${summary.hotPct}%`} insight={`The target is ${summary.targetHotPct}%`} />
+                  <Kpi label="Total marks" value={summary.totalMarks} insight="Added up over all questions" />
+                </div>
+
+                <div className="grid gap-x-8 gap-y-6 md:grid-cols-3">
+                  <Distribution title="Marks per unit" values={summary.unitMarks} unit=" M" tone="accent" empty="No question matches a unit." />
+                  <Distribution title="Marks per course outcome" values={summary.coMarks} unit=" M" tone="accent" empty="No question matches an outcome." />
+                  <Distribution title="Questions per Bloom's level" values={summary.bloomDistribution} unit="" tone="none" empty="No levels were found." />
+                </div>
+
+                {outside.length > 0 && (
+                  <div>
+                    <h3 className="flex items-center gap-2 text-[13px] font-semibold"><TriangleAlert className="h-4 w-4 text-risk" /> Outside the syllabus <Count>{outside.length}</Count></h3>
+                    <div className="mt-3 overflow-x-auto rounded-lg border">
+                      <table className="data-table">
+                        <thead><tr><th>No.</th><th>Question</th><th>Marks</th><th>Closest unit, similarity</th><th>Status</th></tr></thead>
+                        <tbody>
+                          {outside.map((q) => (
+                            <tr key={q.questionNumber}>
+                              <td className="mono-metric">Q{q.questionNumber}</td><td className="min-w-64 font-medium">{q.question}</td><td className="mono-metric">{q.marks}</td>
+                              <td className="mono-metric">{q.unitSimilarity}</td><td><StatusBadge status="ORPHAN" label="Out of syllabus" /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <h3 className="text-[13px] font-semibold">Questions and cited answer key <Count>{questions.length}</Count></h3>
+                  <ol className="mt-3 space-y-3">
+                    {questions.map((q) => (
+                      <li key={q.questionNumber} className="break-inside-avoid rounded-lg border p-4">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="mono-metric text-[13px] font-semibold">Q{q.questionNumber}</span>
+                          <Badge mono>{q.marks} marks</Badge><Badge tone="accent">{q.bloomLevel}</Badge>
+                          {q.status === 'IN_SYLLABUS'
+                            ? <Badge tone="ok" title={`Similarity ${q.unitSimilarity}`}>{q.coCode || `CO${q.unitNumber}`}, unit {q.unitNumber}</Badge>
+                            : <Badge tone="none" icon={TriangleAlert}>Out of syllabus</Badge>}
+                        </div>
+                        <p className="mt-2.5 text-sm font-medium leading-relaxed">{q.question}</p>
+                        {q.citations?.length > 0 && (
+                          <ul className="mt-3 space-y-3 border-t pt-3">
+                            {q.citations.map((c: any, idx: number) => (
+                              <li key={idx} className="flex gap-2.5 text-[13px] leading-relaxed">
+                                <Quote className="mt-1 h-3.5 w-3.5 shrink-0 text-ink-3" />
+                                <div className="min-w-0"><p className="break-words text-ink-2">{c.answerExcerpt}…</p><p className="mt-0.5 text-xs text-ink-3">{c.fileName}, {c.section}, <span className="mono-metric">p. {c.pageNumber}</span></p></div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
                 </div>
               </div>
+            )}
+          </Card>
 
-              <div className="lg:col-span-5 bg-slate-900/40 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
-                <div>
-                  <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-2">
-                    <UploadCloud className="w-5 h-5 text-indigo-400" />
-                    Upload Faculty Slides / Notes
-                  </h2>
-                  <p className="text-xs text-slate-400 mb-4">
-                    Upload Section A and Section B PPTX/PDF lecture materials to map syllabus coverage and run cross-section NLI consistency checks.
-                  </p>
-                  <form onSubmit={handleUploadMaterial} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-400 mb-1">Teaching Section</label>
-                      <select
-                        value={sectionLabel}
-                        onChange={(e) => setSectionLabel(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white"
-                      >
-                        <option value="Section A">Section A</option>
-                        <option value="Section B">Section B</option>
-                        <option value="Section C">Section C</option>
-                      </select>
+          <Card icon={Scale} title={<>Do the sections teach the same? <Count>{consistency.length}</Count></>} className="no-print">
+            {consistency.length === 0 ? (
+              <p className="max-w-[68ch] text-[13px] leading-relaxed text-ink-2">No differences found. Slides are compared once two sections have material on the same unit.</p>
+            ) : (
+              <ul className="space-y-4">
+                {consistency.map((sc: any, idx: number) => (
+                  <li key={idx} className="rounded-xl border">
+                    <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+                      <h3 className="text-sm font-semibold">{sc.unitTitle}</h3>
+                      <Badge tone={toneOf(sc.nliLabel)}>{(sc.nliLabel || '').charAt(0) + (sc.nliLabel || '').slice(1).toLowerCase()} <span className="mono-metric">{(sc.nliConfidence || 0).toFixed(2)}</span></Badge>
+                      <span className="ml-auto text-xs text-ink-3">Similarity <span className="mono-metric">{sc.similarity}</span></span>
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-400 mb-1">Slides / Notes (PPTX, PDF, DOCX, TXT)</label>
-                      <input
-                        type="file"
-                        ref={materialFileRef}
-                        accept=".pptx,.pdf,.docx,.txt"
-                        required
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-500/20 file:text-indigo-300"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={uploadingMaterial}
-                      className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/50 text-white text-sm font-semibold transition-colors"
-                    >
-                      {uploadingMaterial ? 'Indexing Slides...' : 'Upload & Map to Syllabus'}
-                    </button>
-                  </form>
-                  {courseDetails.materials?.length > 0 && (
-                    <div className="mt-4 pt-4 border-t border-slate-800 space-y-1.5">
-                      <div className="text-xs font-semibold text-slate-400">Uploaded Faculty Materials</div>
-                      {courseDetails.materials.map((m: any, idx: number) => (
-                        <div key={idx} className="flex items-center justify-between text-xs text-slate-300 bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-800">
-                          <span className="truncate">{m.section} • {m.fileName}</span>
-                          <div className="flex items-center gap-2 shrink-0 ml-2">
-                            <span className="text-slate-500">{m.slideCount} slides/pages</span>
-                            <button
-                              onClick={() => handleDeleteMaterial(m.fileName, m.section)}
-                              disabled={loading}
-                              title="Remove material"
-                              className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors disabled:opacity-50"
-                            >
-                              <Trash className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                    <div className="grid border-t text-[13px] leading-relaxed max-md:divide-y md:grid-cols-2 md:divide-x">
+                      {[[sc.sectionA, sc.fileA, sc.pageA, sc.snippetA], [sc.sectionB, sc.fileB, sc.pageB, sc.snippetB]].map(([section, file, page, snippet]) => (
+                        <div key={section} className="min-w-0 p-4">
+                          <div className="text-xs text-ink-3"><span className="mr-2 font-semibold text-ink">{section}</span>{file}, <span className="mono-metric">p. {page}</span></div>
+                          <p className="mt-2 break-words">{snippet}…</p>
                         </div>
                       ))}
                     </div>
-                  )}
-                </div>
-              </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </>
+      )}
+
+      {showNewCourse && (
+        <Modal wide title="New course" onClose={() => setShowNewCourse(false)}>
+          <form onSubmit={handleCreateCourse} className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+              <Labeled label="Name"><input type="text" required value={courseName} onChange={(e) => setCourseName(e.target.value)} placeholder="Operating Systems" className="field" /></Labeled>
+              <Labeled label="Code"><input type="text" value={courseCode} onChange={(e) => setCourseCode(e.target.value)} placeholder="CS301" className="field" /></Labeled>
             </div>
-
-            {/* Confidential Question Paper & Rubric Auditor */}
-            <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                    <FileCheck2 className="w-5 h-5 text-emerald-400" />
-                    Confidential Question Paper & Rubric Auditor
-                  </h2>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Checks every question for Out-of-Syllabus leaks, Bloom's Taxonomy balance, unit-wise marks, and generates a Cited Answer Key.
-                  </p>
-                </div>
-                {auditResult && (
-                  <div className="flex gap-2">
-                    <button
-                      onClick={exportAuditMarkdown}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-xs font-semibold"
-                    >
-                      <Download className="w-4 h-4" /> Export Audit (.md)
-                    </button>
-                    <button
-                      onClick={() => window.print()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold"
-                    >
-                      <Printer className="w-4 h-4" /> Print Report
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <form onSubmit={handleAuditExam} className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                <textarea
-                  value={examText}
-                  onChange={(e) => setExamText(e.target.value)}
-                  placeholder={"Paste draft questions (or upload PDF/DOCX):\nQ1. Explain process state transitions with a neat diagram. [5 Marks]\nQ2. Apply Banker's Algorithm to determine whether the system is in a safe state. [10 Marks]\nQ3. Design a neural network backpropagation loop in PyTorch. [10 Marks]"}
-                  className="md:col-span-8 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-200 h-28 focus:outline-none focus:border-indigo-500"
-                />
-                <div className="md:col-span-4 flex flex-col justify-between bg-slate-950 border border-slate-800 rounded-xl p-4 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Or Upload Draft Paper (PDF/DOCX/TXT)</label>
-                    <input
-                      type="file"
-                      ref={examFileRef}
-                      accept=".pdf,.docx,.txt"
-                      className="w-full text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-500/20 file:text-indigo-300"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <label className="text-slate-400 font-semibold">Min Higher-Order % (Apply+):</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={minHotPct}
-                      onChange={(e) => setMinHotPct(Number(e.target.value))}
-                      className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-center text-white"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={auditing}
-                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-600/50 text-white text-sm font-semibold transition-colors"
-                  >
-                    {auditing ? 'Auditing Paper Offline...' : 'Run Confidential Audit'}
-                  </button>
-                </div>
-              </form>
-
-              {auditResult && (
-                <div className="space-y-5 pt-2">
-                  {/* Blueprint Governance Verdict */}
-                  <div className={`rounded-xl p-4 border ${
-                    auditResult.summary.blueprintStatus === 'PASS'
-                      ? 'bg-emerald-500/10 border-emerald-500/30'
-                      : 'bg-rose-500/10 border-rose-500/30'
-                  }`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                      <span className="font-bold text-white text-sm flex items-center gap-2">
-                        {auditResult.summary.blueprintStatus === 'PASS' ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        ) : (
-                          <AlertTriangle className="w-4 h-4 text-rose-400" />
-                        )}
-                        OBE Blueprint Verdict: {auditResult.summary.blueprintStatus === 'PASS' ? 'APPROVED' : 'NEEDS REVISION'}
-                      </span>
-                      <span className="text-xs font-semibold text-slate-300">
-                        Higher-Order Thinking (Apply+): <strong>{auditResult.summary.hotPct}%</strong> (Target: {auditResult.summary.targetHotPct}%)
-                      </span>
-                    </div>
-                    {auditResult.summary.blueprintWarnings?.length > 0 ? (
-                      <ul className="list-disc list-inside text-xs text-rose-200 space-y-1">
-                        {auditResult.summary.blueprintWarnings.map((w: string, idx: number) => (
-                          <li key={idx}>{w}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-xs text-emerald-200">
-                        All Course Outcomes covered, Higher-Order Thinking meets target, and 0 out-of-syllabus questions found.
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Audit KPIs */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                      <div className="text-xs text-slate-400">Syllabus Alignment</div>
-                      <div className="text-2xl font-bold text-indigo-400">{auditResult.summary.syllabusAlignmentPct}%</div>
-                    </div>
-                    <div className="bg-slate-950 border border-emerald-500/20 rounded-xl p-4">
-                      <div className="text-xs text-emerald-400">In-Syllabus Questions</div>
-                      <div className="text-2xl font-bold text-white">{auditResult.summary.inSyllabusCount}</div>
-                    </div>
-                    <div className="bg-slate-950 border border-rose-500/20 rounded-xl p-4">
-                      <div className="text-xs text-rose-400">Out-of-Syllabus Alerts</div>
-                      <div className="text-2xl font-bold text-white">{auditResult.summary.outOfSyllabusCount}</div>
-                    </div>
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                      <div className="text-xs text-slate-400">Total Marks Audited</div>
-                      <div className="text-2xl font-bold text-white">{auditResult.summary.totalMarks}M</div>
-                    </div>
-                  </div>
-
-                  {/* Bloom's, CO & Unit Distribution */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                      <div className="text-xs font-semibold uppercase text-slate-400 mb-2">Course Outcomes (CO1–CO5)</div>
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(auditResult.summary.coMarks || {}).map(([co, marks]: any) => (
-                          <span key={co} className="text-xs px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                            {co}: <strong>{marks}M</strong>
-                          </span>
-                        ))}
-                        {Object.keys(auditResult.summary.coMarks || {}).length === 0 && (
-                          <span className="text-xs text-slate-500">No COs mapped</span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                      <div className="text-xs font-semibold uppercase text-slate-400 mb-2">Bloom's Taxonomy Balance</div>
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(auditResult.summary.bloomDistribution || {}).map(([lvl, cnt]: any) => (
-                          <span key={lvl} className="text-xs px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300">
-                            {lvl}: <strong className="text-white">{cnt}</strong>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                      <div className="text-xs font-semibold uppercase text-slate-400 mb-2">Unit-Wise Mark Distribution</div>
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(auditResult.summary.unitMarks || {}).map(([unit, marks]: any) => (
-                          <span key={unit} className="text-xs px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300">
-                            {unit}: <strong className="text-indigo-300">{marks}M</strong>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Audited Questions + Cited Answer Key */}
-                  <div className="space-y-3">
-                    {(auditResult.questions || []).map((q: any) => (
-                      <div
-                        key={q.questionNumber}
-                        className={`bg-slate-950 border rounded-xl p-4 ${
-                          q.status === 'OUT_OF_SYLLABUS' ? 'border-rose-500/40' : 'border-slate-800'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                          <span className="font-bold text-white text-sm">Question {q.questionNumber}</span>
-                          <div className="flex flex-wrap gap-1.5 text-xs">
-                            <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">{q.marks} Marks</span>
-                            <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">Bloom: {q.bloomLevel}</span>
-                            {q.status === 'IN_SYLLABUS' ? (
-                              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                                {q.coCode || `CO${q.unitNumber}`} • Unit {q.unitNumber} (sim {q.unitSimilarity})
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-semibold">
-                                OUT OF SYLLABUS (sim {q.unitSimilarity})
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <p className="text-sm text-slate-200 mb-3">{q.question}</p>
-                        {q.citations?.length > 0 && (
-                          <div className="space-y-1.5 pt-2 border-t border-slate-800/70">
-                            <div className="text-[11px] font-semibold uppercase text-emerald-400">Cited Answer Key Source:</div>
-                            {q.citations.map((c: any, idx: number) => (
-                              <div key={idx} className="text-xs text-slate-400 bg-slate-900/60 rounded-lg p-2.5">
-                                <span className="text-indigo-300 font-semibold">{c.fileName} ({c.section} • Slide/Page {c.pageNumber}):</span>{' '}
-                                {c.answerExcerpt}...
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+            <Labeled label="Syllabus, one unit per line">
+              <textarea
+                rows={5} value={syllabusText} onChange={(e) => setSyllabusText(e.target.value)} className="field"
+                placeholder={"Unit 1: Process Management, Threads, CPU Scheduling\nUnit 2: Process Synchronization, Mutex, Semaphores\nUnit 3: Deadlocks, Prevention, Banker's Algorithm"}
+              />
+            </Labeled>
+            <Labeled label="Or a file (PDF, DOCX or TXT)"><input type="file" ref={syllabusFileRef} accept=".pdf,.docx,.txt" className="field" /></Labeled>
+            {error && <Notice tone="risk" role="alert">{error}</Notice>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowNewCourse(false)} className="btn-ghost">Cancel</button>
+              <button type="submit" disabled={creatingCourse} className="btn-primary">{creatingCourse && <Spinner />}{creatingCourse ? 'Creating' : 'Create the course'}</button>
             </div>
-
-            {/* Multi-Section Faculty Slide Consistency Check */}
-            <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6">
-              <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
-                <ShieldAlert className="w-5 h-5 text-amber-400" />
-                Multi-Section Faculty Slide Consistency ({(courseDetails.sectionConsistency || []).length})
-              </h2>
-              {(courseDetails.sectionConsistency || []).length === 0 ? (
-                <p className="text-sm text-slate-400 bg-slate-950 border border-slate-800 rounded-xl p-4">
-                  No cross-section inconsistencies detected. Upload slides from both Section A and Section B covering the same syllabus units to audit them with DeBERTa-v3 NLI.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {courseDetails.sectionConsistency.map((sc: any, idx: number) => (
-                    <div key={idx} className="bg-slate-950 border border-amber-500/25 rounded-xl p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                        <span className="font-bold text-white text-sm">Unit: {sc.unitTitle}</span>
-                        <div className="flex gap-2 text-xs">
-                          <span className="px-2.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">
-                            Cosine Sim: {sc.similarity}
-                          </span>
-                          <span className={`px-2.5 py-0.5 rounded font-semibold border ${
-                            sc.nliLabel === 'CONTRADICTION'
-                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                              : 'bg-sky-500/20 text-sky-300 border-sky-500/30'
-                          }`}>
-                            DeBERTa NLI: {sc.nliLabel} ({Math.round((sc.nliConfidence || 0) * 100)}%)
-                          </span>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                        <div className="bg-slate-900/60 border border-slate-800 rounded-lg p-3">
-                          <div className="font-semibold text-indigo-300 mb-1">{sc.sectionA} • {sc.fileA} (p.{sc.pageA})</div>
-                          <p className="text-slate-300">{sc.snippetA}...</p>
-                        </div>
-                        <div className="bg-slate-900/60 border border-slate-800 rounded-lg p-3">
-                          <div className="font-semibold text-indigo-300 mb-1">{sc.sectionB} • {sc.fileB} (p.{sc.pageB})</div>
-                          <p className="text-slate-300">{sc.snippetB}...</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+          </form>
+        </Modal>
+      )}
+    </Page>
   );
 }
