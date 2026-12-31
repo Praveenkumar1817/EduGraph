@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, NavLink, Link, useLocation } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRight, BookOpen, Brain, ChevronRight, Compass, GraduationCap, Layers, Library, Menu, Moon, Network, PanelLeftClose, PanelLeftOpen,
+  BookOpen, Brain, ChevronRight, Compass, GraduationCap, Layers, Library, Menu, Moon, Network, PanelLeftClose, PanelLeftOpen,
   Search, ShieldCheck, Sun, UserRound, X, type LucideIcon,
 } from 'lucide-react';
 import QuickSearch from './components/QuickSearch';
@@ -20,34 +20,40 @@ const GovernanceStudio = lazy(() => import('./pages/GovernanceStudio'));
 const CurriculumPage = lazy(() => import('./pages/CurriculumPage'));
 const IntelligencePage = lazy(() => import('./pages/IntelligencePage'));
 
-const NAV_GROUPS: { title: string; links: { to: string; label: string; icon: LucideIcon }[] }[] = [
+const STUDENT_NAV_GROUPS: { title: string; links: { to: string; label: string; icon: LucideIcon }[] }[] = [
   {
-    title: 'Learn & Plan',
+    title: 'Learn & Practice',
     links: [
       { to: '/', label: 'Student Hub', icon: BookOpen },
       { to: '/intelligence', label: 'Intelligence & Goals', icon: Brain },
-      { to: '/learn', label: 'Study & GraphRAG', icon: Compass },
+      { to: '/learn', label: 'Paths & GraphRAG', icon: Compass },
     ],
   },
   {
-    title: 'Explore & Audit',
+    title: 'Explore & Library',
     links: [
       { to: '/graph', label: 'Knowledge Graph', icon: Network },
+      { to: '/resources', label: 'Library & Curriculum', icon: Library },
       { to: '/insights', label: 'Insights & Conflicts', icon: ShieldCheck },
     ],
   },
+];
+const ALL_NAV_GROUPS: { title: string; links: { to: string; label: string; icon: LucideIcon }[] }[] = [
+  ...STUDENT_NAV_GROUPS,
   {
-    title: 'Manage & Govern',
+    title: 'Faculty',
     links: [
-      { to: '/resources', label: 'Resource Library', icon: Library },
-      { to: '/curriculum', label: 'Curriculum', icon: Layers },
       { to: '/governance', label: 'OBE Exam Governance', icon: GraduationCap },
     ],
   },
 ];
-const PAGES = NAV_GROUPS.flatMap((group) => group.links);
+const PAGES = [
+  ...ALL_NAV_GROUPS.flatMap((group) => group.links),
+  { to: '/curriculum', label: 'Library & Curriculum', icon: Layers },
+];
 
 const COLLAPSED_KEY = 'edugraph.sidebar';
+const LEARNER_KEY = 'edugraph.learner';
 
 /** Three linked concepts: one leads to two */
 function Mark() {
@@ -66,18 +72,19 @@ function PageLoader() {
   );
 }
 
-function Sidebar({ collapsed, learner, onToggle, onNavigate }: {
-  collapsed: boolean; learner: string | null; onToggle?: () => void; onNavigate?: () => void;
+function Sidebar({ collapsed, learner, onLearnerChange, onToggle, onNavigate }: {
+  collapsed: boolean; learner: string; onLearnerChange: (id: string) => void; onToggle?: () => void; onNavigate?: () => void;
 }) {
   const [theme, toggleTheme] = useTheme();
-  const faculty = useLocation().pathname.startsWith('/governance');
-  const who = faculty ? 'Faculty' : learner ?? (hasToken() ? 'Signed in' : 'default-user');
-  const role = faculty ? 'Isolated space' : 'Active learner';
+  const { pathname } = useLocation();
+  const faculty = pathname.startsWith('/governance');
+  const who = faculty ? 'Faculty' : learner;
+  const role = faculty ? 'Isolated OBE space' : 'Active learner';
   const themeLabel = theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
   const Who = faculty ? GraduationCap : UserRound;
   return (
     <div className="flex h-full flex-col bg-surface">
-      <Link to="/" onClick={onNavigate} title="EduGraph" className={`flex h-14 shrink-0 items-center gap-2.5 ${collapsed ? 'justify-center' : 'px-4'}`}>
+      <Link to={faculty ? '/governance' : '/'} onClick={onNavigate} title="EduGraph" className={`flex h-14 shrink-0 items-center gap-2.5 ${collapsed ? 'justify-center' : 'px-4'}`}>
         <Mark />
         {!collapsed && (
           <span className="min-w-0">
@@ -87,39 +94,117 @@ function Sidebar({ collapsed, learner, onToggle, onNavigate }: {
         )}
       </Link>
 
-      <nav aria-label="Main" className="flex-1 space-y-5 overflow-y-auto px-3 py-3">
-        {NAV_GROUPS.map((group) => (
-          <div key={group.title} role="group" aria-label={group.title}>
-            {collapsed ? <div className="mx-2 mb-2 border-t first:hidden" /> : <div className="mb-1 px-2.5 text-xs font-medium text-ink-3">{group.title}</div>}
-            <ul className="space-y-0.5">
-              {group.links.map(({ to, label, icon: Icon }) => (
-                <li key={to}>
-                  <NavLink
-                    to={to} end={to === '/'} onClick={onNavigate} title={collapsed ? label : undefined}
-                    className={({ isActive }) =>
-                      `relative flex h-[34px] items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors duration-150 ${collapsed ? 'justify-center' : 'px-2.5'} ${
-                        isActive
-                          ? 'bg-accent-tint text-accent-text before:absolute before:left-0 before:h-4 before:w-[3px] before:rounded-r-full before:bg-accent'
-                          : 'text-ink-2 hover:bg-subtle hover:text-ink'
-                      }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className={collapsed ? 'sr-only' : 'truncate'}>{label}</span>
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
+      {!collapsed && (
+        <div className="px-3 pb-2">
+          <div role="group" aria-label="Workspace mode" className="grid grid-cols-2 gap-1 rounded-lg bg-subtle p-1">
+            <Link
+              to="/"
+              onClick={onNavigate}
+              className={`flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors ${
+                !faculty ? 'bg-surface text-ink shadow-card dark:bg-canvas' : 'text-ink-2 hover:text-ink'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" /> Student
+            </Link>
+            <Link
+              to="/governance"
+              onClick={onNavigate}
+              className={`flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors ${
+                faculty ? 'bg-surface text-ink shadow-card dark:bg-canvas' : 'text-ink-2 hover:text-ink'
+              }`}
+            >
+              <GraduationCap className="h-3.5 w-3.5" /> Faculty
+            </Link>
           </div>
-        ))}
+        </div>
+      )}
+
+      <nav aria-label="Main" className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
+        {faculty ? (
+          <div role="group" aria-label="Faculty OBE Portal">
+            {!collapsed && <div className="mb-1 px-2.5 text-xs font-medium text-ink-3">Faculty OBE Portal</div>}
+            <ul className="space-y-0.5">
+              <li>
+                <NavLink
+                  to="/governance"
+                  onClick={onNavigate}
+                  title={collapsed ? 'OBE Exam Governance' : undefined}
+                  className={({ isActive }) =>
+                    `relative flex h-[34px] items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors duration-150 ${collapsed ? 'justify-center' : 'px-2.5'} ${
+                      isActive
+                        ? 'bg-accent-tint text-accent-text before:absolute before:left-0 before:h-4 before:w-[3px] before:rounded-r-full before:bg-accent'
+                        : 'text-ink-2 hover:bg-subtle hover:text-ink'
+                    }`}
+                >
+                  <GraduationCap className="h-4 w-4 shrink-0" />
+                  <span className={collapsed ? 'sr-only' : 'truncate'}>OBE Exam Governance</span>
+                </NavLink>
+              </li>
+            </ul>
+            {!collapsed && (
+              <div className="mx-1 mt-4 rounded-lg border border-ok-line bg-ok-tint px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-2">
+                <span className="block font-semibold text-ok">Isolated Faculty Space</span>
+                Courses, slides, and draft exam audits never mix with student study data.
+              </div>
+            )}
+          </div>
+        ) : (
+          STUDENT_NAV_GROUPS.map((group) => (
+            <div key={group.title} role="group" aria-label={group.title}>
+              {collapsed ? <div className="mx-2 mb-2 border-t first:hidden" /> : <div className="mb-1 px-2.5 text-xs font-medium text-ink-3">{group.title}</div>}
+              <ul className="space-y-0.5">
+                {group.links.map(({ to, label, icon: Icon }) => {
+                  const libActive = to === '/resources' && pathname.startsWith('/curriculum');
+                  return (
+                    <li key={to}>
+                      <NavLink
+                        to={to} end={to === '/'} onClick={onNavigate} title={collapsed ? label : undefined}
+                        className={({ isActive }) => {
+                          const active = isActive || libActive;
+                          return `relative flex h-[34px] items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors duration-150 ${collapsed ? 'justify-center' : 'px-2.5'} ${
+                            active
+                              ? 'bg-accent-tint text-accent-text before:absolute before:left-0 before:h-4 before:w-[3px] before:rounded-r-full before:bg-accent'
+                              : 'text-ink-2 hover:bg-subtle hover:text-ink'
+                          }`;
+                        }}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className={collapsed ? 'sr-only' : 'truncate'}>{label}</span>
+                      </NavLink>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))
+        )}
       </nav>
 
       <div className={`flex shrink-0 gap-1 border-t p-3 ${collapsed ? 'flex-col items-center' : 'items-center'}`}>
-        <div className={`flex min-w-0 items-center gap-2.5 ${collapsed ? '' : 'flex-1 px-1'}`} title={`${role}: ${who}`}>
+        <div className={`flex min-w-0 items-center gap-2 ${collapsed ? '' : 'flex-1 px-1'}`} title={`${role}: ${who}`}>
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-subtle text-ink-2"><Who className="h-4 w-4" /></span>
           {!collapsed && (
-            <span className="min-w-0 leading-tight">
-              <span className="block truncate text-[13px] font-medium">{who}</span>
-              <span className="block truncate text-[11px] text-ink-3">{role}</span>
+            <span className="min-w-0 flex-1 leading-tight">
+              {faculty ? (
+                <>
+                  <span className="block truncate text-[13px] font-medium">{who}</span>
+                  <span className="block truncate text-[11px] text-ink-3">{role}</span>
+                </>
+              ) : (
+                <>
+                  <select
+                    aria-label="Active learner"
+                    value={learner}
+                    onChange={(e) => onLearnerChange(e.target.value)}
+                    className="w-full truncate bg-transparent text-[13px] font-medium text-ink outline-none"
+                  >
+                    <option value="default-user">default-user</option>
+                    <option value="student-a">student-a</option>
+                    <option value="student-b">student-b</option>
+                  </select>
+                  <span className="block truncate text-[11px] text-ink-3">{hasToken() ? 'Signed in' : role}</span>
+                </>
+              )}
             </span>
           )}
         </div>
@@ -139,44 +224,25 @@ function Sidebar({ collapsed, learner, onToggle, onNavigate }: {
   );
 }
 
-/** The page before and after this one, in the order of the sidebar */
-function PageNav({ current }: { current: number }) {
-  const previous = PAGES[current - 1];
-  const next = PAGES[current + 1];
-  const link = 'group flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium text-ink-2 transition-colors duration-150 hover:bg-subtle hover:text-ink';
-  return (
-    <nav aria-label="Previous and next page" className="no-print grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-t bg-surface px-2 sm:px-4">
-      <div className="flex min-w-0">
-        {previous && (
-          <Link to={previous.to} rel="prev" aria-label={`Previous page: ${previous.label}`} className={link}>
-            <ArrowLeft className="h-4 w-4 shrink-0" /><span className="truncate">{previous.label}</span>
-          </Link>
-        )}
-      </div>
-      <span className="mono-metric text-xs text-ink-3" aria-label={`Page ${current + 1} of ${PAGES.length}`}>{current + 1} / {PAGES.length}</span>
-      <div className="flex min-w-0 justify-end">
-        {next && (
-          <Link to={next.to} rel="next" aria-label={`Next page: ${next.label}`} className={link}>
-            <span className="truncate">{next.label}</span><ArrowRight className="h-4 w-4 shrink-0" />
-          </Link>
-        )}
-      </div>
-    </nav>
-  );
-}
-
 function AppShell() {
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === 'collapsed');
   const [drawer, setDrawer] = useState(false);
   const [searching, setSearching] = useState(false);
   const [actions, setActions] = useState<HTMLElement | null>(null);
-  const [learner, setLearner] = useState<string | null>(null);
-  const shell = useMemo(() => ({ actions, setLearner }), [actions]);
+  const [learner, setLearnerState] = useState<string>(() => localStorage.getItem(LEARNER_KEY) || 'default-user');
+  const setLearner = (next: string | null) => {
+    const resolved = next && next.trim() ? next.trim() : 'default-user';
+    localStorage.setItem(LEARNER_KEY, resolved);
+    setLearnerState(resolved);
+  };
+  const shell = useMemo(() => ({ actions, learner, setLearner }), [actions, learner]);
 
-  const group = NAV_GROUPS.find((g) => g.links.some((l) => (l.to === '/' ? pathname === '/' : pathname.startsWith(l.to))));
-  const page = group?.links.find((l) => (l.to === '/' ? pathname === '/' : pathname.startsWith(l.to)));
-  const nested = page && page.to !== '/' && pathname !== page.to;
+  const group = ALL_NAV_GROUPS.find((g) => g.links.some((l) => (l.to === '/' ? pathname === '/' : pathname.startsWith(l.to))));
+  const page = pathname.startsWith('/curriculum')
+    ? { to: '/curriculum', label: 'Library & Curriculum', icon: Layers }
+    : group?.links.find((l) => (l.to === '/' ? pathname === '/' : pathname.startsWith(l.to)));
+  const nested = page && page.to !== '/' && page.to !== '/curriculum' && pathname !== page.to;
 
   useEffect(() => {
     document.title = page ? `${page.label} · EduGraph` : 'EduGraph';
@@ -204,14 +270,14 @@ function AppShell() {
     <ShellContext value={shell}>
       <div className="print-flow flex h-dvh overflow-hidden bg-canvas text-ink">
         <aside className={`no-print hidden shrink-0 border-r transition-[width] duration-150 md:block ${collapsed ? 'w-16' : 'w-60'}`}>
-          <Sidebar collapsed={collapsed} learner={learner} onToggle={toggleCollapsed} />
+          <Sidebar collapsed={collapsed} learner={learner} onLearnerChange={setLearner} onToggle={toggleCollapsed} />
         </aside>
 
         {drawer && (
           <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
             <button type="button" aria-label="Close navigation" onClick={() => setDrawer(false)} className="absolute inset-0 h-full w-full bg-slate-950/45" />
             <div className="absolute inset-y-0 left-0 w-64 border-r shadow-float">
-              <Sidebar collapsed={false} learner={learner} onNavigate={() => setDrawer(false)} />
+              <Sidebar collapsed={false} learner={learner} onLearnerChange={setLearner} onNavigate={() => setDrawer(false)} />
               <button type="button" onClick={() => setDrawer(false)} aria-label="Close menu" className="btn-ghost btn-icon btn-sm absolute right-2 top-3.5 bg-surface"><X className="h-4 w-4" /></button>
             </div>
           </div>
@@ -255,7 +321,6 @@ function AppShell() {
               </Routes>
             </Suspense>
           </main>
-          {page && <PageNav current={PAGES.indexOf(page)} />}
         </div>
       </div>
       {searching && <QuickSearch pages={PAGES} onClose={() => setSearching(false)} />}

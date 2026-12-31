@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
-import { CircleAlert, CircleCheck, Layers, Trash2, UploadCloud } from 'lucide-react';
+import { CircleAlert, CircleCheck, Layers, Library, Trash2, UploadCloud } from 'lucide-react';
 import { HeaderActions } from '../components/shell';
-import { Badge, Card, EmptyState, Labeled, LoadError, Notice, Page, plural, reasonOf, Skeleton, Spinner } from '../components/kit';
+import { Badge, Card, ConfirmModal, EmptyState, Labeled, LoadError, Notice, Page, plural, reasonOf, Skeleton, Spinner } from '../components/kit';
+import { navItem } from '../components/ui';
 
 const SAMPLE_SEMESTER = `Subject: CS3401 Operating Systems
 Unit 1: Process Management & CPU Scheduling (CO1)
@@ -28,6 +29,7 @@ export default function CurriculumPage() {
   const [importing, setImporting] = useState(false);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [error, setError] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const loadCurricula = async (preferredId?: string) => {
     try {
@@ -86,8 +88,10 @@ export default function CurriculumPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('Delete this imported semester curriculum?')) return;
+  const confirmDelete = async () => {
+    if (!pendingDeleteId) return;
+    const id = pendingDeleteId;
+    setPendingDeleteId(null);
     try {
       await axios.delete(`/api/curriculum/${id}`);
       setSelectedId('');
@@ -104,12 +108,23 @@ export default function CurriculumPage() {
       <select aria-label="Curriculum" value={selectedId} onChange={(e) => handleSelect(e.target.value)} className="field !h-[34px] md:!w-60">
         {curricula.map((c: any) => <option key={c.id} value={c.id}>{c.name} ({plural(c.subjectCount ?? 0, 'subject')})</option>)}
       </select>
-      {selectedId && <button onClick={() => handleDelete(selectedId)} aria-label="Delete curriculum" title="Delete curriculum" className="btn-ghost btn-icon hover:!text-risk"><Trash2 className="h-4 w-4" /></button>}
+      {selectedId && <button onClick={() => setPendingDeleteId(selectedId)} aria-label="Delete curriculum" title="Delete curriculum" className="btn-ghost btn-icon hover:!text-risk"><Trash2 className="h-4 w-4" /></button>}
     </>
   );
 
   return (
     <Page intro="Import the syllabus of a semester. Its subjects, topics, course outcomes, prerequisites and assessments are linked to your concepts and resources.">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <div role="tablist" aria-label="Library sections" className="flex gap-1.5">
+          <Link to="/resources" role="tab" aria-selected="false" className={`h-8 px-3 text-[13px] ${navItem(false)}`}>
+            <Library className="h-4 w-4" /> Resources
+          </Link>
+          <Link to="/curriculum" role="tab" aria-selected="true" className={`h-8 px-3 text-[13px] ${navItem(true)}`}>
+            <Layers className="h-4 w-4" /> Semester Curriculum
+          </Link>
+        </div>
+      </div>
+
       {curricula.length > 0 && (
         <>
           <HeaderActions><div className="flex gap-2 max-md:hidden">{picker}</div></HeaderActions>
@@ -170,6 +185,15 @@ export default function CurriculumPage() {
           )}
         </div>
       </div>
+      {pendingDeleteId && (
+        <ConfirmModal
+          title="Delete curriculum"
+          message="Delete this imported semester curriculum? Your concepts and library files will stay intact."
+          confirmLabel="Delete curriculum"
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDeleteId(null)}
+        />
+      )}
     </Page>
   );
 }

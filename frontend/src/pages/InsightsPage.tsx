@@ -37,6 +37,7 @@ export default function InsightsPage() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>('ALL');
   const [search, setSearch] = useState<string>('');
+  const [activeSection, setActiveSection] = useState<'conflicts' | 'curation' | 'gaps' | 'benchmark'>('conflicts');
   const [gapTab, setGapTab] = useState<'UNCOVERED' | 'WEAK'>('UNCOVERED');
   const [failed, setFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -199,6 +200,22 @@ export default function InsightsPage() {
             <Kpi label="No material" tone="none" value={summary.orphanCount ?? 0} insight="No source covers them" />
           </div>
 
+          <div className="flex flex-wrap items-center gap-1.5 border-b pb-3" role="tablist" aria-label="Insights sections">
+            <button type="button" role="tab" aria-selected={activeSection === 'conflicts'} onClick={() => setActiveSection('conflicts')} className={`h-8 px-3 text-[13px] ${navItem(activeSection === 'conflicts')}`}>
+              Conflicts <Count>{conflicts.length}</Count>
+            </button>
+            <button type="button" role="tab" aria-selected={activeSection === 'curation'} onClick={() => setActiveSection('curation')} className={`h-8 px-3 text-[13px] ${navItem(activeSection === 'curation')}`}>
+              Curation &amp; Links <Count>{duplicates.length + prerequisites.length + missingLinks.length + candidates.length}</Count>
+            </button>
+            <button type="button" role="tab" aria-selected={activeSection === 'gaps'} onClick={() => setActiveSection('gaps')} className={`h-8 px-3 text-[13px] ${navItem(activeSection === 'gaps')}`}>
+              Gaps &amp; Concepts <Count>{gaps.length + weaklyConnected.length}</Count>
+            </button>
+            <button type="button" role="tab" aria-selected={activeSection === 'benchmark'} onClick={() => setActiveSection('benchmark')} className={`h-8 px-3 text-[13px] ${navItem(activeSection === 'benchmark')}`}>
+              NLI Benchmark
+            </button>
+          </div>
+
+          {activeSection === 'conflicts' && (
           <Card icon={GitCompare} title={<>Where your sources disagree <Count>{conflicts.length}</Count></>}>
             {conflicts.length === 0 ? (
               <EmptyState icon={CircleCheck} title="No conflicts found" action={<Link to="/resources?upload=1" className="btn-secondary">Add material</Link>}>
@@ -239,7 +256,9 @@ export default function InsightsPage() {
               </ul>
             )}
           </Card>
+          )}
 
+          {activeSection === 'gaps' && (
           <Card
             title="Gaps in your material"
             action={
@@ -269,7 +288,10 @@ export default function InsightsPage() {
               </div>
             )}
           </Card>
+          )}
 
+          {activeSection === 'curation' && (
+          <>
           <Card icon={Combine} title={<>Duplicate concepts <Count>{duplicates.length}</Count></>} hint="Two names for one thing split your progress. Merging keeps the first name and moves everything over.">
             {duplicates.length === 0 ? <None>No concepts look like duplicates.</None> : (
               <div className="max-h-80 overflow-auto">
@@ -353,7 +375,10 @@ export default function InsightsPage() {
               )}
             </Card>
           </div>
+          </>
+          )}
 
+          {activeSection === 'gaps' && (
           <Card title={<>Concepts by confidence <Count>{filteredConcepts.length}</Count></>}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div role="group" aria-label="Confidence" className="flex max-w-full gap-1 overflow-x-auto">
@@ -387,7 +412,9 @@ export default function InsightsPage() {
               {filteredConcepts.length === 0 && <p className="py-8 text-center text-[13px] text-ink-2">No concept matches this filter.</p>}
             </div>
           </Card>
+          )}
 
+          {activeSection === 'benchmark' && (
           <Card
             title="Conflict detection benchmark" hint="Runs the local language model on six labelled pairs of contradictions and paraphrases."
             action={<button onClick={handleRunBenchmark} disabled={runningBenchmark} className="btn-secondary">{runningBenchmark && <Spinner />}{runningBenchmark ? 'Running' : 'Run the benchmark'}</button>}
@@ -414,6 +441,7 @@ export default function InsightsPage() {
               </div>
             )}
           </Card>
+          )}
         </>
       )}
     </Page>

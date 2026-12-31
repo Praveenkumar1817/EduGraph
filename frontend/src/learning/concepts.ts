@@ -8,6 +8,9 @@ export interface ConceptNode {
    * `(prerequisite)-[:PREREQUISITE_OF]->(dependent)` relationships. Use `prerequisiteEdges`.
    */
   prerequisites?: { id: string }[] | null;
+  relatedConcepts?: { id: string }[] | null;
+  partOf?: { id: string }[] | null;
+  similarTo?: { id: string }[] | null;
   /** BKT: the probability that the student has mastered the concept. Not the same as being able to recall it today. */
   pMastery?: number | null;
   /** FSRS: how slowly the memory of it fades, in days. */
@@ -31,7 +34,37 @@ export function hasMastered(concept: ConceptNode): boolean {
   return (concept.pMastery ?? 0) >= MASTERED_THRESHOLD;
 }
 
-/** The distinct prerequisite relationships between the given concepts. */
+export type SecondaryEdgeKind = 'RELATED_TO' | 'PART_OF' | 'SIMILAR_TO';
+
+export interface SecondaryEdge {
+  source: string;
+  target: string;
+  kind: SecondaryEdgeKind;
+}
+
+/** Additional non-prerequisite edges returned alongside each concept from Neo4j. */
+export function secondaryEdges(concepts: readonly ConceptNode[]): SecondaryEdge[] {
+  const known = new Set(concepts.map((c) => c.id));
+  const out: SecondaryEdge[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (source: string, target: string, kind: SecondaryEdgeKind, undirected = false) => {
+    if (source === target || !known.has(target)) return;
+    const key = undirected
+      ? `${kind}:${source < target ? source : target}<->${source < target ? target : source}`
+      : `${kind}:${source}->${target}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ source, target, kind });
+  };
+
+  for (const c of concepts) {
+    for (const r of c.relatedConcepts ?? []) pushUnique(c.id, r.id, 'RELATED_TO', true);
+    for (const p of c.partOf ?? []) pushUnique(c.id, p.id, 'PART_OF', false);
+    for (const s of c.similarTo ?? []) pushUnique(c.id, s.id, 'SIMILAR_TO', true);
+  }
+  return out;
+}
 export function prerequisiteEdges(concepts: readonly ConceptNode[]): PrerequisiteEdge[] {
   const known = new Set(concepts.map((c) => c.id));
   return concepts.flatMap((c) =>

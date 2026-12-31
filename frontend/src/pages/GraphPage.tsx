@@ -26,7 +26,7 @@ import { navItem } from '../components/ui';
 import { Badge, humanize, Notice, StatusBadge } from '../components/kit';
 import { ForecastControls, GraphLegend, WhatIfSummary } from '../components/GraphSimulator';
 import { layoutConcepts } from '../learning/graphLayout';
-import { hasMastered, prerequisiteEdges, type ConceptNode } from '../learning/concepts';
+import { hasMastered, prerequisiteEdges, secondaryEdges, type ConceptNode } from '../learning/concepts';
 import { CONFIDENCE_STYLE, RISK_STYLE } from '../learning/nodeStyle';
 import { parseReviewDate, projectRetention, UNAVAILABLE_TEXT, type RetentionRisk } from '../learning/retention';
 import { dayLabel, NO_SIMULATION, simulationReducer } from '../learning/simulation';
@@ -107,10 +107,13 @@ export default function GraphPage() {
   const [selectedConcept, setSelectedConcept] = useState<any>(null);
   const [filterDomain, setFilterDomain] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showRelated, setShowRelated] = useState(false);
+  const [showPartSimilar, setShowPartSimilar] = useState(false);
 
   // The simulation: local to this page, and computed from the concepts that were loaded once
   const [now] = useState(() => Date.now());
   const [linkedConcept] = useState(() => searchParams.get('whatIf'));
+  const [forecastOpen, setForecastOpen] = useState(() => Boolean(searchParams.get('whatIf')));
   const [flow, setFlow] = useState<ReactFlowInstance | null>(null);
   const [simulation, dispatch] = useReducer(simulationReducer, linkedConcept, (id) =>
     id ? simulationReducer(NO_SIMULATION, { type: 'toggle-mastered', conceptId: id }) : NO_SIMULATION);
@@ -162,7 +165,7 @@ export default function GraphPage() {
       position: { x: 0, y: 0 },
     }));
     // Arrows point from a prerequisite to what it leads to
-    const initialEdges = prerequisiteEdges(visibleConcepts).map((e) => ({
+    const prereqEdges = prerequisiteEdges(visibleConcepts).map((e) => ({
       id: edgeKey(e),
       source: e.prerequisite,
       target: e.dependent,
@@ -170,11 +173,25 @@ export default function GraphPage() {
       style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
       markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--edge)' },
     }));
-    const positions = layoutConcepts(visibleConcepts.map((c) => c.id), initialEdges, freeAspect());
+    const extraEdges = secondaryEdges(visibleConcepts)
+      .filter((e) => (e.kind === 'RELATED_TO' ? showRelated : showPartSimilar))
+      .map((e) => ({
+        id: `${e.kind}:${e.source}-${e.target}`,
+        source: e.source,
+        target: e.target,
+        type: 'smoothstep',
+        style: {
+          stroke: e.kind === 'RELATED_TO' ? 'var(--ok)' : 'var(--warn)',
+          strokeWidth: 1.25,
+          strokeDasharray: e.kind === 'RELATED_TO' ? '5 4' : '2 4',
+          opacity: 0.75,
+        },
+      }));
+    const positions = layoutConcepts(visibleConcepts.map((c) => c.id), prereqEdges, freeAspect());
     setNodes(initialNodes.map((node) => ({ ...node, position: positions.get(node.id)! })));
-    setEdges(initialEdges);
+    setEdges([...prereqEdges, ...extraEdges]);
     setLayout(positions);
-  }, [visibleConcepts, confidence]);
+  }, [visibleConcepts, confidence, showRelated, showPartSimilar]);
 
   // All of what the search and the filter leave. A link to a What-If question opens at that concept and what it leads to.
   const fitOptions = useMemo<FitViewOptions>(() => {
@@ -210,19 +227,26 @@ export default function GraphPage() {
     return counts;
   }, [visibleConcepts, simulation.dayOffset, now]);
 
+  const selectAndLoadConcept = useCallback(async (conceptId: string, label?: string, panToNode = false) => {
+    try {
+      const response = await axios.get(`/api/concepts/${conceptId}/graph`);
+      setSelectedConcept(response.data);
+      if (panToNode && flow) {
+        flow.fitView({ nodes: [{ id: conceptId }], maxZoom: 1.15, duration: 350, padding: 0.4 });
+      }
+      axios.post('/api/learning/behavior', {
+        actionType: 'VIEW_CONCEPT',
+        targetId: conceptId,
+        targetName: label ?? response.data?.concept?.name ?? conceptId,
+      }).catch(() => {});
+    } catch (err) {
+      console.error(err);
+    }
+  }, [flow]);
+
   const onNodeClick = async (_event: MouseEvent, node: any) => {
     if (node.data.type === 'Concept') {
-      try {
-        const response = await axios.get(`/api/concepts/${node.id}/graph`);
-        setSelectedConcept(response.data);
-        axios.post('/api/learning/behavior', {
-          actionType: 'VIEW_CONCEPT',
-          targetId: node.id,
-          targetName: node.data.label
-        }).catch(() => {});
-      } catch (err) {
-        console.error(err);
-      }
+      await selectAndLoadConcept(node.id, node.data.label);
     }
   };
 
@@ -279,6 +303,26 @@ export default function GraphPage() {
                 </button>
               ))}
             </div>
+            <div role="group" aria-label="Edge types" className="mt-2 flex flex-wrap items-center gap-1.5 border-t pt-2 text-[11px]">
+              <span className="text-ink-3">Links:</span>
+              <span className="rounded-md bg-subtle px-2 py-0.5 font-medium text-ink-2">Prerequisites</span>
+              <button
+                type="button"
+                aria-pressed={showRelated}
+                onClick={() => setShowRelated((v) => !v)}
+                className={`rounded-md border px-2 py-0.5 font-medium transition-colors ${showRelated ? 'border-ok-line bg-ok-tint text-ok' : 'border-transparent text-ink-3 hover:bg-subtle hover:text-ink'}`}
+              >
+                Related
+              </button>
+              <button
+                type="button"
+                aria-pressed={showPartSimilar}
+                onClick={() => setShowPartSimilar((v) => !v)}
+                className={`rounded-md border px-2 py-0.5 font-medium transition-colors ${showPartSimilar ? 'border-warn-line bg-warn-tint text-warn' : 'border-transparent text-ink-3 hover:bg-subtle hover:text-ink'}`}
+              >
+                Part of / Similar
+              </button>
+            </div>
           </div>
 
           {assuming && (
@@ -292,7 +336,7 @@ export default function GraphPage() {
         </Panel>
 
         {/* Narrow: one column at the bottom. Wide: the legend in the corner, the dock in the centre */}
-        <div className="pointer-events-none absolute inset-x-3 bottom-7 z-[5] flex flex-col items-start gap-2 *:pointer-events-auto @6xl:inset-x-4 @6xl:items-center">
+        <div className="pointer-events-none absolute inset-x-3 bottom-4 z-[5] flex flex-col items-start gap-2 *:pointer-events-auto @6xl:inset-x-4 @6xl:items-center">
           <div className="@6xl:absolute @6xl:bottom-0 @6xl:left-0"><GraphLegend dayOffset={simulation.dayOffset} assuming={assuming} /></div>
           <ForecastControls
             dayOffset={simulation.dayOffset}
@@ -301,6 +345,8 @@ export default function GraphPage() {
             unlocked={idsInState(whatIf, 'unlocked').length}
             selected={askable}
             selectedAssumed={askable !== undefined && simulation.assumed.has(askable.id)}
+            open={forecastOpen}
+            onToggleOpen={() => setForecastOpen((o) => !o)}
             onDayChange={(day) => dispatch({ type: 'set-day', day })}
             onToggleSelected={() => askable && toggleMastered(askable.id)}
             onReset={() => dispatch({ type: 'reset' })}
@@ -347,7 +393,17 @@ export default function GraphPage() {
                 <section>
                   <h3 className="label-text">Prerequisites</h3>
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {selectedConcept.prerequisites.map((p: any) => <Badge key={p.id}>{p.name}</Badge>)}
+                    {selectedConcept.prerequisites.map((p: any) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => selectAndLoadConcept(p.id, p.name, true)}
+                        title={`Focus ${p.name} in graph`}
+                        className="badge-pill cursor-pointer transition-colors hover:border-accent hover:bg-accent-tint hover:text-accent-text"
+                      >
+                        {p.name}
+                      </button>
+                    ))}
                   </div>
                 </section>
               )}

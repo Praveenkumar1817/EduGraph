@@ -4,7 +4,7 @@ import axios from 'axios';
 import GroundedAnswer from '../components/GroundedAnswer';
 import LearningOutlook from '../components/LearningOutlook';
 import { HeaderActions } from '../components/shell';
-import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
+import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, RadialRing, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
 import { navItem, segment, segmentGroup } from '../components/ui';
 import {
   ArrowRight, Award, BookOpen, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, GitCompare, Layers, Plus, RotateCw, Search,
@@ -76,6 +76,7 @@ export default function StudentHub() {
   const [notesId, setNotesId] = useState('');
   const [comparing, setComparing] = useState(false);
   const [compareResult, setCompareResult] = useState<any>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
 
   // Ask Your Notes state
   const [question, setQuestion] = useState('');
@@ -196,8 +197,9 @@ export default function StudentHub() {
 
   const handleCompareNotes = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCompareError(null);
     if (!refId || !notesId || refId === notesId) {
-      alert('Please select two different materials to compare.');
+      setCompareError('Choose two different materials to compare.');
       return;
     }
     setComparing(true);
@@ -206,7 +208,7 @@ export default function StudentHub() {
       setCompareResult(res.data);
     } catch (err) {
       console.error(err);
-      alert('Failed to compare notes.');
+      setCompareError('The two materials could not be compared. Please try again.');
     } finally {
       setComparing(false);
     }
@@ -250,6 +252,29 @@ export default function StudentHub() {
     setRecallResult(null);
   };
 
+  useEffect(() => {
+    if (activeTab !== 'flashcards' || studyMode !== 'cards' || !currentCard) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('dialog[open]')) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setFlipped((f) => !f);
+      } else if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
+        e.preventDefault();
+        handleFsrsReview(currentCard, Number(e.key));
+      } else if (e.key === 'ArrowLeft' && cardIndex > 0) {
+        e.preventDefault();
+        showCard(cardIndex - 1);
+      } else if (e.key === 'ArrowRight' && cardIndex < flashcards.length - 1) {
+        e.preventDefault();
+        showCard(cardIndex + 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, studyMode, currentCard, cardIndex, flashcards.length]);
+
   return (
     <Page>
       <HeaderActions>
@@ -259,74 +284,8 @@ export default function StudentHub() {
       <LearningOutlook version={outlookVersion}>
         {baseState === 'failed' && <LoadError what="Your recommendations and library" onRetry={() => { setBaseState('loading'); loadBase(); }} />}
 
-        {/* What to do next, and how ready each topic is */}
-        <div className="grid items-start gap-6 lg:grid-cols-12">
-          <Card
-            icon={Sparkles} title="Recommended next actions" className="lg:col-span-7"
-            action={<Link to="/learn" className="text-link text-[13px]">All study paths</Link>}
-          >
-            {baseState === 'loading' ? <Skeleton rows={4} className="h-24" /> : recommendations.length === 0 ? (
-              <EmptyState icon={Sparkles} title="No recommendations yet">They appear once you have studied or searched a topic.</EmptyState>
-            ) : (
-              <ul className="-my-4 divide-y">
-                {recommendations.slice(0, 5).map((rec: any) => (
-                  <li key={rec.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
-                    <div className="min-w-0 flex-1 basis-64">
-                      <div className="flex flex-wrap items-baseline gap-x-2">
-                        <span className="text-sm font-semibold">{rec.name}</span>
-                        <span className="text-xs text-ink-3">{rec.domain}, about <span className="tabular-nums">{rec.estimatedMinutes || 10}</span> min</span>
-                      </div>
-                      {rec.reasons?.length > 0 && (
-                        <p className="mt-1 text-[13px] leading-relaxed text-ink-2"><span className="font-medium text-ink">Why now:</span> {rec.reasons.slice(0, 2).join('. ')}</p>
-                      )}
-                      {rec.conflictAlert && <p className="mt-1 text-[13px] text-risk">{rec.conflictAlert}</p>}
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {rec.channel && <Badge tone="accent">{humanize(rec.channel)}</Badge>}
-                        <TelemetryPills mastery={rec.masteryPct ?? 20} recall={rec.retrievabilityPct} />
-                      </div>
-                    </div>
-                    <Link to="/intelligence" state={{ startSession: { conceptId: rec.id } }} className="btn-secondary">
-                      Start Session <ArrowRight className="h-4 w-4" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-
-          <div className="space-y-6 lg:col-span-5">
-            <Card title="Topic readiness" action={readiness.length > 0 && <span className="text-[13px] text-ink-2">Average <span className="mono-metric font-semibold text-ink">{avgReadiness}%</span></span>}>
-              {baseState === 'loading' ? <Skeleton rows={4} className="h-9" /> : readiness.length === 0 ? (
-                <p className="text-[13px] text-ink-2">Readiness appears once your material covers a topic.</p>
-              ) : (
-                <>
-                  <TopicReadiness topics={readiness} />
-                  <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
-                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-ok" /> Mastered</span>
-                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-accent" /> Covered by material</span>
-                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-none-bar" /> Remaining</span>
-                  </div>
-                </>
-              )}
-            </Card>
-
-            {topGaps.length > 0 && (
-              <Card icon={Stethoscope} title="Root causes of your gaps">
-                <ul className="-my-3 divide-y">
-                  {topGaps.slice(0, 2).map((g: any) => (
-                    <li key={g.conceptId} className="py-3 text-[13px] leading-relaxed text-ink-2">
-                      <div className="mb-1 flex items-center justify-between gap-2"><span className="font-medium text-ink">{g.conceptName}</span><StatusBadge status={g.severity} /></div>
-                      {g.diagnosis}
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            )}
-          </div>
-        </div>
-
-        {/* Practice */}
-        <section aria-label="Practice" className="card-surface">
+        {/* Primary workspace above the fold: Practice */}
+        <section aria-label="Practice" className="card-featured">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2.5">
             <div role="tablist" aria-label="Practice" className="flex max-w-full gap-1 overflow-x-auto">
               {([['flashcards', 'Flashcards & quiz', Award], ['compare', 'Check my notes', GitCompare], ['ask', 'Ask my notes', Search]] as const).map(([tab, label, Icon]) => (
@@ -387,7 +346,7 @@ export default function StudentHub() {
                           </div>
                         )}
                       </div>
-                      <button type="button" className="btn-ghost btn-sm mx-auto"><RotateCw className="h-3.5 w-3.5" /> {flipped ? 'Show the term' : 'Show the explanation'}</button>
+                      <button type="button" className="btn-ghost btn-sm mx-auto"><RotateCw className="h-3.5 w-3.5" /> {flipped ? 'Show the term' : 'Show the explanation'} <kbd className="mono-metric ml-1 rounded border px-1 text-[10px] text-ink-3 max-sm:hidden">Space</kbd></button>
                     </div>
 
                     {/* Active recall: the sentence is checked against the material */}
@@ -498,6 +457,7 @@ export default function StudentHub() {
                     ))}
                     <button type="submit" disabled={comparing} className="btn-primary !h-9">{comparing && <Spinner />}{comparing ? 'Comparing' : 'Compare'}</button>
                   </form>
+                  {compareError && <Notice tone="warn" icon={TriangleAlert} role="alert">{compareError}</Notice>}
 
                   {compareResult && (
                     <>
@@ -562,6 +522,76 @@ export default function StudentHub() {
             )}
           </div>
         </section>
+
+        {/* Secondary telemetry: Recommended next actions & topic readiness */}
+        <div className="grid items-start gap-6 lg:grid-cols-12">
+          <Card
+            icon={Sparkles} title="Recommended next actions" className="lg:col-span-7"
+            action={<Link to="/learn" className="text-link text-[13px]">All study paths</Link>}
+          >
+            {baseState === 'loading' ? <Skeleton rows={4} className="h-24" /> : recommendations.length === 0 ? (
+              <EmptyState icon={Sparkles} title="No recommendations yet">They appear once you have studied or searched a topic.</EmptyState>
+            ) : (
+              <ul className="-my-4 divide-y">
+                {recommendations.slice(0, 5).map((rec: any) => (
+                  <li key={rec.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
+                    <div className="min-w-0 flex-1 basis-64">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="text-sm font-semibold">{rec.name}</span>
+                        <span className="text-xs text-ink-3">{rec.domain}, about <span className="tabular-nums">{rec.estimatedMinutes || 10}</span> min</span>
+                      </div>
+                      {rec.reasons?.length > 0 && (
+                        <p className="mt-1 text-[13px] leading-relaxed text-ink-2"><span className="font-medium text-ink">Why now:</span> {rec.reasons.slice(0, 2).join('. ')}</p>
+                      )}
+                      {rec.conflictAlert && <p className="mt-1 text-[13px] text-risk">{rec.conflictAlert}</p>}
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {rec.channel && <Badge tone="accent">{humanize(rec.channel)}</Badge>}
+                        <TelemetryPills mastery={rec.masteryPct ?? 20} recall={rec.retrievabilityPct} />
+                      </div>
+                    </div>
+                    <Link to="/intelligence" state={{ startSession: { conceptId: rec.id } }} className="btn-secondary">
+                      Start Session <ArrowRight className="h-4 w-4" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <div className="space-y-6 lg:col-span-5">
+            <Card
+              title="Topic readiness"
+              variant="subtle"
+              action={readiness.length > 0 && <RadialRing value={avgReadiness} size={56} tone={avgReadiness >= 70 ? 'ok' : avgReadiness >= 40 ? 'accent' : 'warn'} label="Average" />}
+            >
+              {baseState === 'loading' ? <Skeleton rows={4} className="h-9" /> : readiness.length === 0 ? (
+                <p className="text-[13px] text-ink-2">Readiness appears once your material covers a topic.</p>
+              ) : (
+                <>
+                  <TopicReadiness topics={readiness} />
+                  <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-ok" /> Mastered</span>
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-accent" /> Covered by material</span>
+                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-none-bar" /> Remaining</span>
+                  </div>
+                </>
+              )}
+            </Card>
+
+            {topGaps.length > 0 && (
+              <Card icon={Stethoscope} title="Root causes of your gaps" variant="subtle">
+                <ul className="-my-3 divide-y">
+                  {topGaps.slice(0, 2).map((g: any) => (
+                    <li key={g.conceptId} className="py-3 text-[13px] leading-relaxed text-ink-2">
+                      <div className="mb-1 flex items-center justify-between gap-2"><span className="font-medium text-ink">{g.conceptName}</span><StatusBadge status={g.severity} /></div>
+                      {g.diagnosis}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+          </div>
+        </div>
       </LearningOutlook>
     </Page>
   );
