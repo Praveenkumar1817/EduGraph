@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.concept.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.data.neo4j.core.schema.Id;
 import org.springframework.data.neo4j.core.schema.Node;
 import org.springframework.data.neo4j.core.schema.Relationship;
@@ -17,15 +18,20 @@ public class Concept {
     private String difficulty;
     private List<String> tags;
 
+    // Linked concepts are sent without their own links: concepts may link back to each other, and that would never end
+    @JsonIgnoreProperties(value = {"prerequisites", "relatedConcepts", "partOf", "similarTo"}, allowSetters = true)
     @Relationship(type = "PREREQUISITE_OF", direction = Relationship.Direction.OUTGOING)
     private Set<Concept> prerequisites = new HashSet<>();
 
+    @JsonIgnoreProperties(value = {"prerequisites", "relatedConcepts", "partOf", "similarTo"}, allowSetters = true)
     @Relationship(type = "RELATED_TO", direction = Relationship.Direction.OUTGOING)
     private Set<Concept> relatedConcepts = new HashSet<>();
 
+    @JsonIgnoreProperties(value = {"prerequisites", "relatedConcepts", "partOf", "similarTo"}, allowSetters = true)
     @Relationship(type = "PART_OF", direction = Relationship.Direction.OUTGOING)
     private Set<Concept> partOf = new HashSet<>();
 
+    @JsonIgnoreProperties(value = {"prerequisites", "relatedConcepts", "partOf", "similarTo"}, allowSetters = true)
     @Relationship(type = "SIMILAR_TO", direction = Relationship.Direction.OUTGOING)
     private Set<Concept> similarTo = new HashSet<>();
 

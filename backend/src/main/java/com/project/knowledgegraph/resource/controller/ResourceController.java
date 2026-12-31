@@ -8,6 +8,8 @@ import com.project.knowledgegraph.section.domain.Section;
 import com.project.knowledgegraph.section.service.SectionService;
 import com.project.knowledgegraph.chunk.domain.Chunk;
 import com.project.knowledgegraph.chunk.service.ChunkService;
+import com.project.knowledgegraph.chunk.service.ChunkTagger;
+import com.project.knowledgegraph.concept.service.PrerequisiteLinker;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -23,13 +25,17 @@ public class ResourceController {
     private final ChunkService chunkService;
     private final PdfProcessingService pdfProcessingService;
     private final UploadJobService uploadJobService;
+    private final ChunkTagger chunkTagger;
+    private final PrerequisiteLinker prerequisiteLinker;
     
-    public ResourceController(ResourceService service, SectionService sectionService, ChunkService chunkService, PdfProcessingService pdfProcessingService, UploadJobService uploadJobService) { 
+    public ResourceController(ResourceService service, SectionService sectionService, ChunkService chunkService, PdfProcessingService pdfProcessingService, UploadJobService uploadJobService, ChunkTagger chunkTagger, PrerequisiteLinker prerequisiteLinker) { 
         this.service = service; 
         this.sectionService = sectionService;
         this.chunkService = chunkService;
         this.pdfProcessingService = pdfProcessingService;
         this.uploadJobService = uploadJobService;
+        this.chunkTagger = chunkTagger;
+        this.prerequisiteLinker = prerequisiteLinker;
     }
     
     @GetMapping
@@ -190,6 +196,24 @@ public class ResourceController {
         if (!service.findById(id).isPresent()) return ResponseEntity.notFound().build();
         service.deleteById(id);
         return ResponseEntity.ok().build();
+    }
+
+    /** Links the passages of a resource to its concepts anew, for material that was uploaded before the concepts changed. */
+    @PostMapping("/{id}/retag")
+    public ResponseEntity<Map<String, Object>> retag(@PathVariable String id) {
+        if (service.findById(id).isEmpty()) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(chunkTagger.retagResource(id));
+    }
+
+    /** The prerequisites that were added to the graph because this resource tells of them. */
+    @GetMapping("/{id}/prerequisites")
+    public Collection<Map<String, Object>> prerequisites(@PathVariable String id) {
+        return prerequisiteLinker.learnedFrom(id);
+    }
+
+    @DeleteMapping("/{id}/prerequisites")
+    public ResponseEntity<Void> removePrerequisite(@PathVariable String id, @RequestParam String prerequisiteId, @RequestParam String dependentId) {
+        return prerequisiteLinker.remove(id, prerequisiteId, dependentId) ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
     }
 
     @PatchMapping("/{id}/topic")

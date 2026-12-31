@@ -256,8 +256,9 @@ public class KnowledgeAnalysisService {
                        c.name AS conceptName
                 """).fetch().all();
 
+        // Related concepts, such as Deadlock and Deadlock Prevention, can still have an order
         Collection<Map<String, Object>> existingEdges = neo4jClient.query("""
-                MATCH (u:Concept)-[r:PREREQUISITE_OF|RELATED_TO|PART_OF|SIMILAR_TO]->(v:Concept)
+                MATCH (u:Concept)-[r:PREREQUISITE_OF|PART_OF|SIMILAR_TO]->(v:Concept)
                 RETURN u.id AS src, v.id AS dst, type(r) AS relType
                 """).fetch().all();
 

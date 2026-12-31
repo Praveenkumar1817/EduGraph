@@ -9,6 +9,7 @@ from keybert import KeyBERT
 from sentence_transformers import SentenceTransformer, CrossEncoder
 
 from app.config import EMBEDDING_MODEL, EMBEDDING_DIMENSION
+from app.services import chunking
 from app.services.citations import remove_invalid_citations, split_claims, split_sentences
 from app.services.ollama_client import ollama_client
 
@@ -247,37 +248,6 @@ class EmbeddingService:
             raise ValueError("Both text_a and text_b must be non-empty")
         return self._batch_nli([(text_a, text_b)])[0]
 
-    def _split_into_structural_units(self, text: str, max_words: int) -> List[str]:
-        """Split text by paragraphs first, then sentence boundaries for oversized blocks."""
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text.strip()) if p.strip()]
-        units: List[str] = []
-        for para in paragraphs:
-            words = para.split()
-            if len(words) <= max_words:
-                units.append(para)
-                continue
-            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", para) if s.strip()]
-            buf: List[str] = []
-            buf_words = 0
-            for sent in sentences:
-                sw = len(sent.split())
-                if sw > max_words:
-                    if buf:
-                        units.append(" ".join(buf))
-                        buf, buf_words = [], 0
-                    raw = sent.split()
-                    for i in range(0, len(raw), max_words):
-                        units.append(" ".join(raw[i:i + max_words]))
-                elif buf_words + sw > max_words and buf:
-                    units.append(" ".join(buf))
-                    buf, buf_words = [sent], sw
-                else:
-                    buf.append(sent)
-                    buf_words += sw
-            if buf:
-                units.append(" ".join(buf))
-        return units
-
     @staticmethod
     def _cosine(a: List[float], b: List[float]) -> float:
         dot = sum(x * y for x, y in zip(a, b))
@@ -292,37 +262,12 @@ class EmbeddingService:
         text: str,
         min_words: int = 60,
         max_words: int = 280,
-        similarity_threshold: float = 0.45
+        similarity_threshold: float = chunking.SAME_SUBJECT
     ) -> List[str]:
-        """Hybrid structure + semantic chunking that breaks on topic shifts."""
-        if not text or not text.strip():
-            return []
-
-        units = self._split_into_structural_units(text, max_words)
-        if len(units) <= 1:
-            return units
-
-        embeddings = self.generate_embeddings(units)
-        chunks: List[str] = []
-        cur_units: List[str] = [units[0]]
-        cur_words = len(units[0].split())
-        prev_emb = embeddings[0]
-
-        for unit, emb in zip(units[1:], embeddings[1:]):
-            uw = len(unit.split())
-            sim = self._cosine(prev_emb, emb)
-            if (cur_words + uw <= max_words) and (cur_words < min_words or sim >= similarity_threshold):
-                cur_units.append(unit)
-                cur_words += uw
-            else:
-                chunks.append("\n\n".join(cur_units))
-                cur_units = [unit]
-                cur_words = uw
-            prev_emb = emb
-
-        if cur_units:
-            chunks.append("\n\n".join(cur_units))
-        return chunks
+        """Split a text into passages of one subject each, at its headings and where the subject changes."""
+        return chunking.split_text(
+            text, self.generate_embeddings, min_words=min_words, max_words=max_words, same_subject=similarity_threshold
+        )
 
     _QUERY_STOPWORDS = {
         "what", "is", "are", "was", "were", "the", "a", "an", "in", "on", "of", "to",

@@ -13,7 +13,10 @@ public interface ResourceRepository extends Neo4jRepository<Resource, String> {
     @Query("MATCH (r:Resource {id: $id}) " +
            "OPTIONAL MATCH (s:Section {resourceId: $id}) " +
            "OPTIONAL MATCH (c:Chunk {resourceId: $id}) " +
-           "DETACH DELETE r, s, c")
+           "WITH collect(DISTINCT r) + collect(DISTINCT s) + collect(DISTINCT c) AS nodes " +
+           "FOREACH (n IN nodes | DETACH DELETE n) " +
+           "WITH 1 AS done " +
+           "MATCH ()-[p:PREREQUISITE_OF {source: 'DOCUMENT', resourceId: $id}]->() DELETE p")
     void deleteResourceWithCascade(String id);
 
     @Query("MATCH (r:Resource {id: $resourceId})-[:COVERS]->(c:Concept) " +

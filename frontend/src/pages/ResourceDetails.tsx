@@ -1,16 +1,22 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import axios from 'axios';
-import { ChevronDown, ExternalLink, FileText, Network } from 'lucide-react';
+import { ArrowRight, ChevronDown, ExternalLink, FileText, Network, X } from 'lucide-react';
 import { HeaderActions } from '../components/shell';
-import { Badge, Card, Count, EmptyState, LoadError, Page, Skeleton } from '../components/kit';
+import { Badge, Card, ConfirmModal, Count, EmptyState, LoadError, Notice, Page, reasonOf, Skeleton } from '../components/kit';
 import { FileTypeBadge } from '../components/FileTypeBadge';
+
+/** A prerequisite that was added to the graph because this resource tells of it */
+interface LearnedPrerequisite { prerequisiteId: string; prerequisite: string; dependentId: string; dependent: string; evidence: string }
 
 export default function ResourceDetails() {
   const { id } = useParams();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [unreachable, setUnreachable] = useState(false);
+  const [learned, setLearned] = useState<LearnedPrerequisite[]>([]);
+  const [removing, setRemoving] = useState<LearnedPrerequisite | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const fetchStructure = useCallback(async () => {
     setLoading(true);
@@ -27,6 +33,29 @@ export default function ResourceDetails() {
   }, [id]);
 
   useEffect(() => { fetchStructure(); }, [fetchStructure]);
+
+  useEffect(() => {
+    let current = true;
+    setLearned([]);
+    axios.get(`/api/resources/${id}/prerequisites`)
+      .then((res) => { if (current && Array.isArray(res.data)) setLearned(res.data); })
+      .catch((err) => console.error(err)); // the passages are shown without them
+    return () => { current = false; };
+  }, [id]);
+
+  const confirmRemove = async () => {
+    if (!removing) return;
+    const link = removing;
+    setRemoving(null);
+    setError(null);
+    try {
+      await axios.delete(`/api/resources/${id}/prerequisites`, { params: { prerequisiteId: link.prerequisiteId, dependentId: link.dependentId } });
+      setLearned((all) => all.filter((l) => l !== link));
+    } catch (err) {
+      console.error(err);
+      setError(reasonOf(err, 'The prerequisite could not be removed. Please try again.'));
+    }
+  };
 
   if (loading) return <Page><Skeleton rows={4} className="h-32" /></Page>;
 
@@ -78,7 +107,7 @@ export default function ResourceDetails() {
                 <ol className="divide-y border-t px-5">
                   {entry.chunks.map((chunk: any) => (
                     <li key={chunk.id} className="py-4">
-                      <p className="max-w-[72ch] break-words text-sm leading-[1.65]">{chunk.content}</p>
+                      <p className="max-w-[72ch] whitespace-pre-line break-words text-sm leading-[1.65]">{chunk.content}</p>
                       {chunk.concepts?.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
                           {chunk.concepts.map((c: any) => (
@@ -94,7 +123,24 @@ export default function ResourceDetails() {
           ))}
         </div>
 
-        <Card title={<>Covered concepts <Count>{r.concepts?.length ?? 0}</Count></>} className="lg:sticky lg:top-6 lg:col-span-4">
+        <div className="min-w-0 space-y-6 lg:sticky lg:top-6 lg:col-span-4">
+        {error && <Notice tone="risk" role="alert">{error}</Notice>}
+        {learned.length > 0 && (
+          <Card title={<>Prerequisites found here <Count>{learned.length}</Count></>} hint="Added to your graph because this material says so.">
+            <ul className="-mb-2 divide-y">
+              {learned.map((l) => (
+                <li key={`${l.prerequisiteId}>${l.dependentId}`} className="py-2.5 text-[13px]">
+                  <div className="flex items-center gap-2">
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 font-medium">{l.prerequisite} <ArrowRight aria-label="comes before" className="h-3.5 w-3.5 shrink-0 text-ink-3" /> {l.dependent}</span>
+                    <button type="button" onClick={() => setRemoving(l)} aria-label={`Remove ${l.prerequisite} as a prerequisite of ${l.dependent}`} title="Remove from the graph" className="btn-ghost btn-icon btn-sm hover:!text-risk"><X className="h-4 w-4" /></button>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-2">“{l.evidence}”</p>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+        <Card title={<>Covered concepts <Count>{r.concepts?.length ?? 0}</Count></>}>
           {r.concepts?.length > 0 ? (
             <ul className="-mx-2 -mb-2 max-h-[60vh] overflow-y-auto">
               {r.concepts.map((c: any) => (
@@ -107,7 +153,15 @@ export default function ResourceDetails() {
             </ul>
           ) : <p className="text-[13px] text-ink-2">No concepts are mapped yet.</p>}
         </Card>
+        </div>
       </div>
+      {removing && (
+        <ConfirmModal
+          title="Remove prerequisite" confirmLabel="Remove"
+          message={<>{removing.prerequisite} will no longer be a prerequisite of {removing.dependent} in your graph.</>}
+          onConfirm={confirmRemove} onCancel={() => setRemoving(null)}
+        />
+      )}
     </Page>
   );
 }
