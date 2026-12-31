@@ -39,8 +39,6 @@ public class FeynmanTeachBackService {
 
     static final int MAX_CHARS = 2000;
     private static final int MAX_CHUNKS = 8;
-    /** Shorter matches with the material can be coincidence: "SQL is a declarative language." */
-    private static final int MIN_COPIED_WORDS = 7;
 
     private static final Logger log = LoggerFactory.getLogger(FeynmanTeachBackService.class);
 
@@ -87,7 +85,7 @@ public class FeynmanTeachBackService {
         if (existing.isPresent()) return existing.get();
         requireActive(session);
 
-        List<Map<String, Object>> chunks = findChunks(session.getConceptId());
+        List<Map<String, Object>> chunks = SourcePassages.find(neo4jClient, session.getConceptId(), MAX_CHUNKS);
         if (chunks.isEmpty()) {
             throw new ConflictException("No uploaded material covers " + session.getConceptName()
                     + " yet, so an explanation cannot be checked");
@@ -105,7 +103,8 @@ public class FeynmanTeachBackService {
                     "The explanation checker gave an unusable answer. Nothing was recorded; please try again.");
         }
         List<String> shown = Stream.concat(contents.values().stream(), Stream.ofNullable(session.getContentSummary())).toList();
-        FeynmanResult result = store(session, explanation, evaluation, copiedSentences(evaluation, shown));
+        FeynmanResult result = store(session, explanation, evaluation, SourcePassages.copied(
+                evaluation.sentenceEvaluations().stream().map(Sentence::originalSentence).toList(), shown));
         log.info("Feynman evaluation {} of session {}: coverage {}, counted {}, {} misconception(s)", result.evaluationId(),
                 sessionId, evaluation.coverageScore(), result.learningEvidence().counted(), result.recordedMisconceptions().size());
         return result;
@@ -122,29 +121,6 @@ public class FeynmanTeachBackService {
         if (session.getWorkflowId() != null) {
             workflowEngine.requireExecutableWorkflow(session.getWorkflowId(), session.getUserId());
         }
-    }
-
-    /** The passages that match the concept best, in the format of the AI service. */
-    private List<Map<String, Object>> findChunks(String conceptId) {
-        return neo4jClient.query("""
-                MATCH (ch:Chunk)-[m:MENTIONS]->(:Concept {id: $cid})
-                WHERE trim(coalesce(ch.content, '')) <> ''
-                WITH ch, max(coalesce(m.similarity, 0.0)) AS similarity
-                ORDER BY similarity DESC, ch.id
-                LIMIT $limit
-                OPTIONAL MATCH (r:Resource {id: ch.resourceId})
-                WITH ch, similarity, head(collect(r)) AS r
-                RETURN ch.id AS chunk_id,
-                       left(ch.content, 20000) AS content,
-                       r.id AS resource_id,
-                       r.title AS resource_title,
-                       ch.pageNumber AS page_number
-                ORDER BY similarity DESC, chunk_id
-                """)
-                .bind(conceptId).to("cid")
-                .bind(MAX_CHUNKS).to("limit")
-                .fetch().all()
-                .stream().toList();
     }
 
     /** Whether the verdicts are complete and every quote really is in the passage it refers to. */
@@ -177,19 +153,6 @@ public class FeynmanTeachBackService {
 
     private static boolean isEmpty(List<Evidence> evidence) {
         return evidence == null || evidence.isEmpty();
-    }
-
-    /** Sentences that appear word for word in what the student could read. */
-    static Set<String> copiedSentences(FeynmanEvaluation evaluation, Collection<String> shown) {
-        List<String> sources = shown.stream().map(FeynmanTeachBackService::words).toList();
-        return evaluation.sentenceEvaluations().stream().map(Sentence::originalSentence)
-                .filter(s -> words(s).trim().split(" ").length >= MIN_COPIED_WORDS && sources.stream().anyMatch(t -> t.contains(words(s))))
-                .collect(Collectors.toSet());
-    }
-
-    /** The words with a space around each, without citation markers and punctuation. */
-    private static String words(String text) {
-        return " " + text.toLowerCase(Locale.ROOT).replaceAll("\\[\\d+]", " ").replaceAll("[^\\p{L}\\p{N}]+", " ").trim() + " ";
     }
 
     private FeynmanResult store(LearningIntervention session, String explanation, FeynmanEvaluation evaluation, Set<String> copied) {

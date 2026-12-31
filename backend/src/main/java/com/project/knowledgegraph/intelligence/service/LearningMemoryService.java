@@ -7,8 +7,10 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -83,6 +85,15 @@ public class LearningMemoryService {
 
     public List<StudentLearningMemory> getOpenMisconceptions(String userId, String conceptId) {
         return memoryRepo.findTop10ByUserIdAndConceptIdAndResolutionStatusOrderByLastValidatedAtDesc(userId, conceptId, OPEN);
+    }
+
+    /** How many open misconceptions the student has, by concept id. */
+    public Map<String, Integer> countOpenMisconceptions(String userId) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (StudentLearningMemory m : memoryRepo.findByUserIdAndResolutionStatus(userId, OPEN)) {
+            if (m.getConceptId() != null) counts.merge(m.getConceptId(), 1, Integer::sum);
+        }
+        return counts;
     }
 
     /** Closes those of the given misconceptions that are open, and returns them. */

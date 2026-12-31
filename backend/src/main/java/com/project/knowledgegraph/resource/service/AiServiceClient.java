@@ -2,6 +2,8 @@ package com.project.knowledgegraph.resource.service;
 
 import com.project.knowledgegraph.common.DependencyException;
 import com.project.knowledgegraph.intelligence.dto.FeynmanEvaluation;
+import com.project.knowledgegraph.interview.dto.GeneratedQuestions;
+import com.project.knowledgegraph.interview.dto.InterviewEvaluation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,21 +43,35 @@ public class AiServiceClient {
     private final RestTemplate restTemplate;
     private final String feynmanUrl;
     private final RestTemplate feynmanTemplate;
+    private final String interviewUrl;
+    private final RestTemplate interviewTemplate;
 
     public AiServiceClient() {
         this("http://localhost:8000/api/nlp/feynman-evaluate", Duration.ofSeconds(30));
     }
 
+    public AiServiceClient(String feynmanUrl, Duration feynmanTimeout) {
+        this(feynmanUrl, feynmanTimeout, "http://localhost:8000/api/interview", Duration.ofSeconds(60));
+    }
+
     @Autowired
     public AiServiceClient(
             @Value("${edugraph.feynman.ai-url:http://localhost:8000/api/nlp/feynman-evaluate}") String feynmanUrl,
-            @Value("${edugraph.feynman.ai-timeout:30s}") Duration feynmanTimeout) {
+            @Value("${edugraph.feynman.ai-timeout:30s}") Duration feynmanTimeout,
+            @Value("${edugraph.interview.ai-url:http://localhost:8000/api/interview}") String interviewUrl,
+            @Value("${edugraph.interview.ai-timeout:60s}") Duration interviewTimeout) {
         this.restTemplate = new RestTemplate();
         this.feynmanUrl = feynmanUrl;
+        this.feynmanTemplate = withTimeout(feynmanTimeout);
+        this.interviewUrl = interviewUrl;
+        this.interviewTemplate = withTimeout(interviewTimeout);
+    }
+
+    private static RestTemplate withTimeout(Duration readTimeout) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3_000);
-        factory.setReadTimeout((int) feynmanTimeout.toMillis());
-        this.feynmanTemplate = new RestTemplate(factory);
+        factory.setReadTimeout((int) readTimeout.toMillis());
+        return new RestTemplate(factory);
     }
 
     /**
@@ -76,18 +92,36 @@ public class AiServiceClient {
                 "grounded_chunks", chunks,
                 "open_misconceptions", openMisconceptions
         );
+        return ask(feynmanTemplate, feynmanUrl, requestBody, FeynmanEvaluation.class, "explanation checker");
+    }
+
+    /**
+     * Interview questions that the passages answer. Fails like {@link #evaluateFeynman}.
+     *
+     * @param request the fields of the AI service's generate-questions endpoint
+     */
+    public GeneratedQuestions generateInterviewQuestions(Map<String, Object> request) {
+        return ask(interviewTemplate, interviewUrl + "/generate-questions", request, GeneratedQuestions.class, "question generator");
+    }
+
+    /** Grades an interview answer. Fails like {@link #evaluateFeynman}, and never logs the answer either. */
+    public InterviewEvaluation evaluateInterviewAnswer(Map<String, Object> request) {
+        return ask(interviewTemplate, interviewUrl + "/evaluate-answer", request, InterviewEvaluation.class, "answer checker");
+    }
+
+    private static <T> T ask(RestTemplate template, String url, Map<String, Object> request, Class<T> answer, String who) {
         try {
-            return feynmanTemplate.postForObject(feynmanUrl, requestBody, FeynmanEvaluation.class);
+            return template.postForObject(url, request, answer);
         } catch (HttpClientErrorException.BadRequest e) {
             throw new IllegalArgumentException(detailOf(e));
         } catch (HttpServerErrorException e) {
-            throw feynmanFailure(HttpStatus.SERVICE_UNAVAILABLE, "is not available right now", e);
+            throw failure(who, HttpStatus.SERVICE_UNAVAILABLE, "is not available right now", e);
         } catch (ResourceAccessException e) {
             throw e.getCause() instanceof SocketTimeoutException
-                    ? feynmanFailure(HttpStatus.GATEWAY_TIMEOUT, "took too long", e)
-                    : feynmanFailure(HttpStatus.SERVICE_UNAVAILABLE, "is not available right now", e);
+                    ? failure(who, HttpStatus.GATEWAY_TIMEOUT, "took too long", e)
+                    : failure(who, HttpStatus.SERVICE_UNAVAILABLE, "is not available right now", e);
         } catch (RestClientException e) {
-            throw feynmanFailure(HttpStatus.BAD_GATEWAY, "gave an unusable answer", e);
+            throw failure(who, HttpStatus.BAD_GATEWAY, "gave an unusable answer", e);
         }
     }
 
@@ -98,13 +132,12 @@ public class AiServiceClient {
         } catch (RestClientException | IllegalStateException ignored) {
             // not JSON
         }
-        return "This explanation cannot be evaluated";
+        return "This text cannot be evaluated";
     }
 
-    private static DependencyException feynmanFailure(HttpStatus status, String problem, Exception cause) {
-        log.error("Feynman evaluation failed with {}: {}", status.value(), cause.getClass().getSimpleName());
-        return new DependencyException(status,
-                "The explanation checker " + problem + ". Nothing was recorded; please try again.");
+    private static DependencyException failure(String who, HttpStatus status, String problem, Exception cause) {
+        log.error("The {} failed with {}: {}", who, status.value(), cause.getClass().getSimpleName());
+        return new DependencyException(status, "The " + who + " " + problem + ". Nothing was recorded; please try again.");
     }
 
     public static class ConceptData {

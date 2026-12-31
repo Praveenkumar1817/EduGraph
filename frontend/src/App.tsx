@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, NavLink, Link, useLocation } from 'react-router-dom';
 import {
-  BookOpen, Brain, ChevronRight, Compass, GraduationCap, Layers, Library, Menu, Moon, Network, PanelLeftClose, PanelLeftOpen,
+  BookOpen, Brain, BriefcaseBusiness, ChevronRight, Compass, GraduationCap, Layers, Library, Menu, Moon, Network, PanelLeftClose, PanelLeftOpen,
   Search, ShieldCheck, Sun, UserRound, X, type LucideIcon,
 } from 'lucide-react';
 import QuickSearch from './components/QuickSearch';
@@ -19,6 +19,7 @@ const LearningPage = lazy(() => import('./pages/LearningPage'));
 const GovernanceStudio = lazy(() => import('./pages/GovernanceStudio'));
 const CurriculumPage = lazy(() => import('./pages/CurriculumPage'));
 const IntelligencePage = lazy(() => import('./pages/IntelligencePage'));
+const InterviewPrepPage = lazy(() => import('./pages/InterviewPrepPage'));
 
 const STUDENT_NAV_GROUPS: { title: string; links: { to: string; label: string; icon: LucideIcon }[] }[] = [
   {
@@ -27,6 +28,7 @@ const STUDENT_NAV_GROUPS: { title: string; links: { to: string; label: string; i
       { to: '/', label: 'Student Hub', icon: BookOpen },
       { to: '/intelligence', label: 'Intelligence & Goals', icon: Brain },
       { to: '/learn', label: 'Paths & GraphRAG', icon: Compass },
+      { to: '/interview', label: 'Interview Prep', icon: BriefcaseBusiness },
     ],
   },
   {
@@ -315,6 +317,7 @@ function AppShell() {
                 <Route path="/learn" element={<LearningPage />} />
                 <Route path="/curriculum" element={<CurriculumPage />} />
                 <Route path="/intelligence" element={<IntelligencePage />} />
+                <Route path="/interview" element={<InterviewPrepPage />} />
                 <Route path="/graph" element={<GraphPage />} />
                 <Route path="/insights" element={<InsightsPage />} />
                 <Route path="/governance" element={<GovernanceStudio />} />

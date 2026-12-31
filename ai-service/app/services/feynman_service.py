@@ -154,7 +154,10 @@ def extract_facts(chunks: Sequence[dict]) -> List[Fact]:
                 before = fact.text
             if _is_statement(fact.text):
                 facts.setdefault(fact.about.lower(), fact)  # "It is fast" can be said of different things
-    return list(facts.values())
+    # Passages can end in the middle of a sentence that another passage has in full
+    texts = [f.text.lower() for f in facts.values()]
+    return [f for f, text in zip(facts.values(), texts)
+            if text.endswith((".", "!")) or not any(other != text and other.startswith(text) for other in texts)]
 
 
 # --- judging ---------------------------------------------------------------------------------
@@ -231,9 +234,14 @@ def _classify(claim: str, previous: Optional[str], concept_name: str, judged: Li
     supporting = [j for j in entailing if _can_support(claim, previous, concept_name, j.fact.about)
                   # "It ..." was read together with an earlier sentence; quote that one if it says this by itself.
                   and (j.fact.names_subject or j.fact.before not in saying_it)]
+    # The model also sees contradictions between statements that are both true: "wait for each other forever" and
+    # "occurs only if four conditions hold". What the claim really is about is the sentence closest to it.
+    compatible = max((j.similarity for j in judged
+                      if max(j.contradiction, j.reverse_contradiction) < 0.5 and about_claim(j)), default=0.0)
     # A real contradiction holds in both directions; two sentences about different things rarely do.
     counter = [j for j in judged
                if j.similarity >= config.FEYNMAN_CONTRADICTION_RELEVANCE_MIN
+               and j.similarity >= compatible - config.FEYNMAN_CONTRADICTION_MARGIN
                and min(j.contradiction, j.reverse_contradiction) >= config.FEYNMAN_CONTRADICTION_MIN
                and about_claim(j)]
     supporting.sort(key=lambda j: j.entailment * j.similarity, reverse=True)
@@ -268,7 +276,8 @@ def _classify(claim: str, previous: Optional[str], concept_name: str, judged: Li
 
 # --- coverage --------------------------------------------------------------------------------
 
-def _key_points(concept_name: str, facts: List[Fact], fact_vectors, concept_vector) -> List[int]:
+def _key_points(concept_name: str, facts: List[Fact], fact_vectors, concept_vector,
+                limit: int = _MAX_KEY_POINTS) -> List[int]:
     """The statements closest to the concept, without repetitions of each other.
 
     Passages usually touch on neighbouring topics too, so the statements that name the concept come first. Only
@@ -285,7 +294,7 @@ def _key_points(concept_name: str, facts: List[Fact], fact_vectors, concept_vect
 
     chosen: List[int] = []
     for i in about:
-        if len(chosen) < _MAX_KEY_POINTS and all(
+        if len(chosen) < limit and all(
                 embedding_service._cosine(fact_vectors[i], fact_vectors[c]) < _DUPLICATE_SIMILARITY for c in chosen):
             chosen.append(i)
     return sorted(chosen)

@@ -108,35 +108,7 @@ public class LearningService {
                         .all()
         );
 
-        // Cycle detection & breaking lowest-confidence edge
-        List<Map<String, Object>> activeEdges = new ArrayList<>(rawEdges);
-        int cyclesBroken = 0;
-        while (true) {
-            List<Map<String, Object>> cycle = findCycleEdges(nodeById.keySet(), activeEdges);
-            if (cycle.isEmpty()) break;
-            Map<String, Object> weakest = cycle.stream()
-                    .min(Comparator.comparingDouble(e -> ((Number) e.get("conf")).doubleValue()))
-                    .orElse(cycle.get(0));
-            activeEdges.remove(weakest);
-            cyclesBroken++;
-        }
-
-        // Topological sort with sibling tie-break: downstreamUnlockCount DESC, estimatedMinutes ASC
-        Map<String, List<String>> outEdges = new HashMap<>();
-        Map<String, Integer> inDegree = new HashMap<>();
-        for (String id : nodeById.keySet()) {
-            outEdges.put(id, new ArrayList<>());
-            inDegree.put(id, 0);
-        }
-        for (Map<String, Object> e : activeEdges) {
-            String u = String.valueOf(e.get("src"));
-            String v = String.valueOf(e.get("dst"));
-            if (nodeById.containsKey(u) && nodeById.containsKey(v)) {
-                outEdges.get(u).add(v);
-                inDegree.put(v, inDegree.get(v) + 1);
-            }
-        }
-
+        // Sibling tie-break: downstreamUnlockCount DESC, estimatedMinutes ASC
         Comparator<String> siblingComparator = (a, b) -> {
             if (a.equals(targetConceptId) && !b.equals(targetConceptId)) return 1;
             if (b.equals(targetConceptId) && !a.equals(targetConceptId)) return -1;
@@ -148,21 +120,11 @@ public class LearningService {
             return Integer.compare(mA, mB);
         };
 
-        PriorityQueue<String> pq = new PriorityQueue<>(siblingComparator);
-        for (Map.Entry<String, Integer> ent : inDegree.entrySet()) {
-            if (ent.getValue() == 0) pq.add(ent.getKey());
-        }
-
-        List<Map<String, Object>> ordered = new ArrayList<>();
-        while (!pq.isEmpty()) {
-            String u = pq.poll();
-            ordered.add(nodeById.get(u));
-            for (String v : outEdges.getOrDefault(u, List.of())) {
-                int nd = inDegree.get(v) - 1;
-                inDegree.put(v, nd);
-                if (nd == 0) pq.add(v);
-            }
-        }
+        PrerequisiteOrder.Result sorted = PrerequisiteOrder.of(nodeById.keySet(), rawEdges.stream()
+                .map(e -> new PrerequisiteOrder.Edge(String.valueOf(e.get("src")), String.valueOf(e.get("dst")),
+                        ((Number) e.get("conf")).doubleValue()))
+                .toList(), siblingComparator);
+        List<Map<String, Object>> ordered = sorted.order().stream().map(nodeById::get).toList();
 
         // Partition into active ZPD frontier steps vs skippedMasteredSteps
         List<Map<String, Object>> activeSteps = new ArrayList<>();
@@ -201,55 +163,10 @@ public class LearningService {
         result.put("totalMinutes", totalMinutes);
         result.put("maxMinutes", maxMinutes);
         result.put("pruneMastered", pruneMastered);
-        result.put("cyclesBroken", cyclesBroken);
+        result.put("cyclesBroken", sorted.cyclesBroken());
         result.put("skippedMasteredSteps", skippedMasteredSteps);
         result.put("steps", activeSteps);
         return result;
-    }
-
-    private List<Map<String, Object>> findCycleEdges(Set<String> nodes, List<Map<String, Object>> edges) {
-        Map<String, List<Map<String, Object>>> adj = new HashMap<>();
-        for (Map<String, Object> e : edges) {
-            adj.computeIfAbsent(String.valueOf(e.get("src")), k -> new ArrayList<>()).add(e);
-        }
-        Map<String, Integer> color = new HashMap<>(); // 0=unvisited, 1=visiting, 2=done
-        Map<String, Map<String, Object>> parentEdge = new HashMap<>();
-        for (String n : nodes) {
-            if (color.getOrDefault(n, 0) == 0) {
-                List<Map<String, Object>> found = dfsCycle(n, adj, color, parentEdge);
-                if (!found.isEmpty()) return found;
-            }
-        }
-        return List.of();
-    }
-
-    private List<Map<String, Object>> dfsCycle(
-            String u,
-            Map<String, List<Map<String, Object>>> adj,
-            Map<String, Integer> color,
-            Map<String, Map<String, Object>> parentEdge) {
-        color.put(u, 1);
-        for (Map<String, Object> e : adj.getOrDefault(u, List.of())) {
-            String v = String.valueOf(e.get("dst"));
-            int c = color.getOrDefault(v, 0);
-            if (c == 1) {
-                List<Map<String, Object>> cycle = new ArrayList<>();
-                cycle.add(e);
-                String cur = u;
-                while (!cur.equals(v) && parentEdge.containsKey(cur)) {
-                    Map<String, Object> pe = parentEdge.get(cur);
-                    cycle.add(pe);
-                    cur = String.valueOf(pe.get("src"));
-                }
-                return cycle;
-            } else if (c == 0) {
-                parentEdge.put(v, e);
-                List<Map<String, Object>> found = dfsCycle(v, adj, color, parentEdge);
-                if (!found.isEmpty()) return found;
-            }
-        }
-        color.put(u, 2);
-        return List.of();
     }
 
     public List<Map<String, Object>> getRecommendations() {

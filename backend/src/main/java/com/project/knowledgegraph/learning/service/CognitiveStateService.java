@@ -16,7 +16,8 @@ import java.util.*;
 @Service
 public class CognitiveStateService {
 
-    private static final double P_INIT = 0.20;
+    /** The assumed mastery of a concept that was never assessed. */
+    public static final double P_INIT = 0.20;
     private static final double P_TRANSIT = 0.15;
     private static final double P_SLIP = 0.10;
     private static final double P_GUESS = 0.25;

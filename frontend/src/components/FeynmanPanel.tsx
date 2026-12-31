@@ -14,7 +14,7 @@ const VERDICT: Record<Classification, { label: string; icon: typeof CircleCheck;
   UNSUPPORTED: { label: 'Not Verifiable', icon: CircleHelp, tone: 'none' },
 };
 
-function Quote({ evidence }: { evidence: Evidence }) {
+export function Quote({ evidence }: { evidence: Evidence }) {
   const title = evidence.resourceTitle || 'Your material';
   return (
     <blockquote className="break-words text-[13px] leading-relaxed">
@@ -27,7 +27,7 @@ function Quote({ evidence }: { evidence: Evidence }) {
   );
 }
 
-function EvidenceList({ title, evidence }: { title?: string; evidence?: Evidence[] | null }) {
+export function EvidenceList({ title, evidence }: { title?: string; evidence?: Evidence[] | null }) {
   if (!evidence?.length) return null;
   return (
     <div className="space-y-2">

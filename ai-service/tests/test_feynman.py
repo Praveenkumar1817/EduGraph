@@ -131,6 +131,13 @@ def test_conflicting_sources_are_reported_and_not_held_against_the_student(model
     assert first["misconception"] is None and result["misconception_summary"] is None
 
 
+def test_a_contradiction_counts_only_if_no_closer_statement_agrees(models):
+    models.scores = {(F2, C1): (0.0, 0.99), (C1, F2): (0.0, 0.99)}
+    assert verdicts(evaluate(C1, C2, C3))[0] == CONTRADICTED
+    models.same = {F1: "a", C1: "a"}  # the sentence is about F1, which does not contradict it
+    assert verdicts(evaluate(C1, C2, C3))[0] == UNSUPPORTED
+
+
 def test_partly_supported_sentence_is_unsupported_with_the_part_that_is(models):
     models.scores = {(C1, F1): (0.9, 0.0)}  # the sentence says what the source says, and more
     first = evaluate(C1, C2, C3)["sentence_evaluations"][0]
@@ -192,6 +199,14 @@ def test_facts_are_exact_quotes_without_the_noise_of_extracted_pages():
         "The relational model was proposed by E. F. Codd and is based on set theory.",
         "A primary key identifies each tuple."]
     assert all(f.quote in content for f in facts)
+
+
+def test_a_sentence_that_a_passage_cuts_off_counts_once_if_another_has_it_in_full():
+    full = "Deadlocks can happen when processes hold resources, creating a circular dependency that prevents any progress."
+    cut = full[:full.index(" any")]
+    facts = feynman_service.extract_facts([chunk("Deadlock is a state. " + cut), chunk(full, "c2")])
+    assert [f.text for f in facts if f.text.startswith("Deadlocks")] == [full]
+    assert [f.text for f in feynman_service.extract_facts([chunk(cut)])] == [cut]  # better than nothing
 
 
 # --- requests --------------------------------------------------------------------------------

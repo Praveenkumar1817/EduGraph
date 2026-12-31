@@ -4,6 +4,7 @@ import com.project.knowledgegraph.auth.AuthException;
 import com.project.knowledgegraph.governance.controller.ExamGovernanceController;
 import com.project.knowledgegraph.intelligence.controller.AutonomousIntelligenceController;
 import com.project.knowledgegraph.intelligence.controller.FeynmanController;
+import com.project.knowledgegraph.interview.controller.InterviewController;
 import com.project.knowledgegraph.learning.controller.LearningController;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,7 +17,7 @@ import java.util.Map;
 /** Error responses of the guarded APIs. */
 @RestControllerAdvice(assignableTypes = {
         AutonomousIntelligenceController.class, LearningController.class, ExamGovernanceController.class,
-        FeynmanController.class})
+        FeynmanController.class, InterviewController.class})
 public class ApiExceptionHandler {
 
     @ExceptionHandler(ResourceNotFoundException.class)

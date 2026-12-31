@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.intelligence.service.LearningMemoryService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import com.project.knowledgegraph.testsupport.StubNeo4jClient;
 import org.junit.jupiter.api.Test;
@@ -10,8 +11,11 @@ import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class RecommendationEngineServiceTest {
+
+    private final LearningMemoryService memoryService = mock(LearningMemoryService.class);
 
     @Test
     void onlyWeakOrDecayedPrerequisitesOfAStruggledConceptAreRootCauses() {
@@ -31,7 +35,7 @@ class RecommendationEngineServiceTest {
                                 Map.of("ancId", "weak"), Map.of("ancId", "decayed"));
                     }
                     return List.of();
-                }), mock(AiServiceClient.class));
+                }), mock(AiServiceClient.class), memoryService);
 
         Map<String, String> channels = new HashMap<>();
         Map<String, List<?>> reasons = new HashMap<>();
@@ -47,6 +51,26 @@ class RecommendationEngineServiceTest {
         assertFalse(channels.containsKey("mastered"), "a mastered, fresh prerequisite needs no action");
         assertEquals("ZPD_FRONTIER", channels.get("adequate"));
         assertEquals("ZPD_FRONTIER", channels.get("weak-unrelated"), "weak, but blocks nothing the learner struggles with");
+    }
+
+    @Test
+    void anOpenMisconceptionRaisesTheRecommendationAndSaysSo() {
+        String fresh = Instant.now().toString();
+        List<Map<String, Object>> concepts = List.of(
+                concept("twin", 0.30, 5.0, fresh), concept("wrong", 0.30, 5.0, fresh), concept("mastered", 0.95, 5.0, fresh));
+        when(memoryService.countOpenMisconceptions("u1")).thenReturn(Map.of("wrong", 1, "mastered", 2));
+        RecommendationEngineService service = new RecommendationEngineService(
+                StubNeo4jClient.answering((cypher, params) -> cypher.contains("AS neighborIds") ? concepts : List.of()),
+                mock(AiServiceClient.class), memoryService);
+
+        Map<String, Map<?, ?>> recs = new HashMap<>();
+        for (Object o : (List<?>) service.recommend("u1").get("recommendations")) recs.put((String) ((Map<?, ?>) o).get("id"), (Map<?, ?>) o);
+
+        assertEquals("ZPD_FRONTIER", recs.get("wrong").get("channel"));
+        assertEquals(0.12, (double) recs.get("wrong").get("stage2Score") - (double) recs.get("twin").get("stage2Score"), 0.002);
+        assertEquals("1 open misconception to clear up", ((List<?>) recs.get("wrong").get("reasons")).get(0));
+        assertEquals("MISCONCEPTION_REVIEW", recs.get("mastered").get("channel"), "mastered, but something is still wrong");
+        assertEquals("2 open misconceptions to clear up", ((List<?>) recs.get("mastered").get("reasons")).get(0));
     }
 
     private static Map<String, Object> concept(String id, double mastery, double stability, String lastReviewedAt) {

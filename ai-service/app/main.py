@@ -9,6 +9,7 @@ from app.config import (
 )
 
 from app.routes.embedding_routes import router
+from app.routes.interview_routes import router as interview_router
 from app.routes.nlp_routes import router as nlp_router
 from app.routes.recommendation_routes import router as recommendation_router
 from app.services.embedding_service import embedding_service
@@ -39,6 +40,7 @@ app = FastAPI(
 app.include_router(router)
 app.include_router(recommendation_router)
 app.include_router(nlp_router)
+app.include_router(interview_router)
 
 
 @app.get("/health")

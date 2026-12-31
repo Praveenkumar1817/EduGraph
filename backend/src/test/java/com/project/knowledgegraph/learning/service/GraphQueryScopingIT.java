@@ -8,6 +8,7 @@ import com.project.knowledgegraph.intelligence.repository.LearningGoalRepository
 import com.project.knowledgegraph.intelligence.repository.LearningPlanItemRepository;
 import com.project.knowledgegraph.intelligence.repository.LearningPlanRepository;
 import com.project.knowledgegraph.intelligence.service.GoalAndPlanningEngine;
+import com.project.knowledgegraph.intelligence.service.LearningMemoryService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.junit.jupiter.api.*;
 import org.neo4j.driver.AuthTokens;
@@ -118,7 +119,8 @@ class GraphQueryScopingIT {
 
     @Test
     void onlyPrerequisitesOfStruggledConceptsAreRootCauseCandidates() {
-        RecommendationEngineService service = new RecommendationEngineService(client, mock(AiServiceClient.class));
+        RecommendationEngineService service = new RecommendationEngineService(
+                client, mock(AiServiceClient.class), mock(LearningMemoryService.class));
         assertEquals(Set.of(), prerequisitesOfStruggled(service), "nothing failed yet");
 
         state("joins", 0.15, 1);

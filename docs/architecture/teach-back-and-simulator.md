@@ -125,6 +125,7 @@ New table `feynman_evaluations`, and five nullable columns on `student_learning_
 | `EDUGRAPH_FEYNMAN_SESSION_TTL` | `24h` | Backend |
 | `FEYNMAN_ENTAILMENT_MIN` | `0.80` | AI service |
 | `FEYNMAN_CONTRADICTION_MIN` | `0.90` | AI service |
+| `FEYNMAN_CONTRADICTION_MARGIN` | `0.04` | AI service |
 | `FEYNMAN_RELEVANCE_MIN` | `0.65` | AI service |
 | `FEYNMAN_CONTRADICTION_RELEVANCE_MIN` | `0.70` | AI service |
 | `FEYNMAN_COVERAGE_SIMILARITY_MIN` | `0.75` | AI service |

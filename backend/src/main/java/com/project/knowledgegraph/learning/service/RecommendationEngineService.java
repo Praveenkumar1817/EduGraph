@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.intelligence.service.LearningMemoryService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
@@ -10,7 +11,8 @@ import java.util.*;
 
 /**
  * 3-Stage Knowledge Graph Recommender:
- * Stage 1: Multi-Channel Candidate Recall (ZPD_FRONTIER, FSRS_RETENTION, ROOT_CAUSE_REMEDIATION, PPR_AFFINITY)
+ * Stage 1: Multi-Channel Candidate Recall (ZPD_FRONTIER, FSRS_RETENTION, ROOT_CAUSE_REMEDIATION,
+ * PPR_AFFINITY, MISCONCEPTION_REVIEW)
  * Stage 2: Multi-Objective Ranking in [0, 1]
  * Stage 3: FastAPI MMR Diversity Reranking (lambda = 0.75)
  */
@@ -25,8 +27,11 @@ public class RecommendationEngineService {
 
     private final Neo4jClient neo4jClient;
     private final AiServiceClient aiServiceClient;
+    private final LearningMemoryService memoryService;
 
-    public RecommendationEngineService(Neo4jClient neo4jClient, AiServiceClient aiServiceClient) {
+    public RecommendationEngineService(
+            Neo4jClient neo4jClient, AiServiceClient aiServiceClient, LearningMemoryService memoryService) {
+        this.memoryService = memoryService;
         this.neo4jClient = neo4jClient;
         this.aiServiceClient = aiServiceClient;
     }
@@ -153,6 +158,8 @@ public class RecommendationEngineService {
         // Prerequisites of struggled concepts; only the weak or decayed ones become ROOT_CAUSE_REMEDIATION below
         Set<String> struggledAncestors = findPrerequisitesOfStruggledConcepts(uid);
 
+        Map<String, Integer> openMisconceptions = memoryService.countOpenMisconceptions(uid);
+
         // Domain readiness tracking + Stage 1 & Stage 2 candidate scoring
         Map<String, int[]> domainCounts = new HashMap<>();
         List<Map<String, Object>> stage1Candidates = new ArrayList<>();
@@ -209,6 +216,10 @@ public class RecommendationEngineService {
                 channel = "PPR_AFFINITY";
             }
 
+            // Something the learner has wrong is worth another look, however high the estimated mastery is
+            int misconceptions = openMisconceptions.getOrDefault(id, 0);
+            if (channel == null && misconceptions > 0) channel = "MISCONCEPTION_REVIEW";
+
             if (channel == null) continue;
 
             // Stage 2: Multi-Objective Ranking in [0, 1]
@@ -230,7 +241,12 @@ public class RecommendationEngineService {
                 stage2Score = Math.min(1.0, stage2Score + 0.10 * forgettingUrgency);
             }
 
+            if (misconceptions > 0) stage2Score = Math.min(1.0, stage2Score + 0.12);
+
             List<String> reasons = new ArrayList<>();
+            if (misconceptions > 0) {
+                reasons.add(misconceptions + (misconceptions == 1 ? " open misconception" : " open misconceptions") + " to clear up");
+            }
             if ("ROOT_CAUSE_REMEDIATION".equals(channel)) {
                 if (!weakMastery) {
                     reasons.add("Decayed prerequisite of a struggled concept (" + Math.round(retrievability * 100) + "% retrievability)");
@@ -241,7 +257,7 @@ public class RecommendationEngineService {
                 reasons.add("Memory decay alert (" + Math.round(retrievability * 100) + "% retrievability)");
             } else if ("ZPD_FRONTIER".equals(channel)) {
                 reasons.add(totalPrereq > 0 ? readyPrereq + "/" + totalPrereq + " prerequisites ready (ZPD)" : "Foundational concept in ZPD");
-            } else {
+            } else if ("PPR_AFFINITY".equals(channel)) {
                 reasons.add("High graph affinity to your recent activity");
             }
             if (unlockCount > 0) reasons.add("Unlocks " + unlockCount + " downstream concepts");

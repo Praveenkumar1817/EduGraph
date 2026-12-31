@@ -11,4 +11,5 @@ public interface StudentLearningMemoryRepository extends JpaRepository<StudentLe
     Optional<StudentLearningMemory> findByUserIdAndMemoryKey(String userId, String memoryKey);
     List<StudentLearningMemory> findTop10ByUserIdAndConceptIdAndResolutionStatusOrderByLastValidatedAtDesc(
             String userId, String conceptId, String resolutionStatus);
+    List<StudentLearningMemory> findByUserIdAndResolutionStatus(String userId, String resolutionStatus);
 }

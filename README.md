@@ -60,7 +60,7 @@ npm run dev
 ### 6. Authentication (optional)
 By default the app runs in **demo mode**: no login, and requests act as `default-user` with both student and faculty access. An `X-User-Id` header (or, on `/api/learning/**`, a `userId` parameter) selects another student. Demo mode separates users but does not authenticate them.
 
-To require signed tokens on `/api/intelligence/**` (role `STUDENT`), `/api/governance/**` (role `FACULTY`) and `/api/learning/**` (any role), start the backend with:
+To require signed tokens on `/api/intelligence/**` and `/api/interview/**` (role `STUDENT`), `/api/governance/**` (role `FACULTY`) and `/api/learning/**` (any role), start the backend with:
 
 | Variable | Purpose |
 |---|---|
@@ -96,7 +96,47 @@ npm test                                     # needs Node.js 22.6 or later
 - **Teach-Back:** Explain a concept in your own words. Each sentence is compared with your uploaded material, with quotes, and mistakes are kept as misconceptions to revisit.
 - **Forecast and What-If:** On the graph page, move up to 14 days ahead to see what you will forget, or assume a concept is mastered to see what it unlocks. Neither changes your progress.
 
-How the last two work, their API and settings: [Feynman Teach-Back and Graph Simulator](docs/architecture/teach-back-and-simulator.md).
+- **Interview Prep:** See how ready you are for a role, close the gaps in prerequisite order, and answer mock interview questions made from your own notes.
+
+How Teach-Back and the forecast work, their API and settings: [Feynman Teach-Back and Graph Simulator](docs/architecture/teach-back-and-simulator.md).
+
+### Interview Prep Mode
+
+Open **Interview Prep** in the sidebar (`/interview`).
+
+1. **Pick a role** (Backend Developer, DSA-Focused SDE-1, DevOps / Systems Engineer, Data Engineer, Frontend / Full-Stack Engineer) and, if you like, a target company.
+2. **Analyze Readiness.** Each tested concept counts `0.70 x mastery + 0.30 x recall`. A must-have domain below its floor is flagged as a knockout. Domains without uploaded material are left out of the score instead of counting as 0%, and the share of the role that your notes cover is shown separately.
+3. **Close the gaps in order.** Prerequisites come before what builds on them. *Convert Top Gaps to Study Goal* makes a day-by-day plan, which you approve on the Intelligence & Goals page.
+4. **Start Mock Drill.** Every sentence of your answer is compared with your material. The scorecard shows the key points you made or missed, and quotes the page that contradicts a wrong statement.
+
+What an answer changes:
+- The first genuine answer to a question updates mastery and the review schedule through `CognitiveStateService.updateFromObservation(...)`. Retries, copied passages and repeated submissions are graded, but do not count.
+- Wrong statements are stored as misconceptions, which also raise the concept in the recommendations. A strong later answer resolves them.
+- A concept with an open misconception, or with mastery no better than the starting assumption, gets no credit for recall, so a wrong first answer does not raise the readiness.
+
+**Ollama is optional.** When it runs, it words the questions and adds a coaching tip. Without it, questions come from templates filled from your notes. The score never depends on it.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/interview/roles` | Roles with their domains, weights and floors |
+| `GET /api/interview/readiness?roleId=&targetCompany=` | Readiness, knockouts and ordered gaps |
+| `POST /api/interview/sessions` | Start a drill: `roleId`, optional `targetCompany`, `focusConceptIds` (up to 5), `questionCount` (1-9, default 5) |
+| `GET /api/interview/sessions`, `GET /api/interview/sessions/{id}` | Past drills; one drill with its questions and answers |
+| `POST /api/interview/sessions/{id}/generate-questions` | Next questions: optional `conceptId`, `difficulties` (`BASIC`, `INTERMEDIATE`, `PRACTICAL`), `count` |
+| `POST /api/interview/sessions/{id}/questions/{questionId}/evaluate` | Grade an `answer` (up to 4000 characters). Sending the same answer again returns the stored result |
+| `POST /api/interview/sessions/{id}/convert-to-goal` | Make a study goal: optional `deadlineDays`, `dailyMinutes`, `conceptIds` |
+
+The user always comes from the token or, in demo mode, from `X-User-Id`; another student's session is answered with 403.
+
+| Setting | Default | Where |
+|---|---|---|
+| `EDUGRAPH_INTERVIEW_AI_URL` | `http://localhost:8000/api/interview` | Backend |
+| `EDUGRAPH_INTERVIEW_AI_TIMEOUT` | `60s` | Backend |
+| `INTERVIEW_POINT_SIMILARITY_MIN` | `0.88` | AI service |
+| `INTERVIEW_QUESTIONS_TIMEOUT` | `20` (seconds) | AI service |
+| `INTERVIEW_COACHING_TIMEOUT` | `8` (seconds) | AI service |
+
+The three tables (`interview_sessions`, `interview_questions`, `interview_attempts`) are created by Hibernate when the backend starts; [V3__interview_prep_mode.sql](backend/src/main/resources/db/migration/V3__interview_prep_mode.sql) documents them.
 
 ## ?? Contribution Guidelines
 1. Always create a new branch for your feature: `git checkout -b feature-name`

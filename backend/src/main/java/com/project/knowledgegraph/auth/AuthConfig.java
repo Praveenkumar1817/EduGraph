@@ -21,7 +21,7 @@ public class AuthConfig implements WebMvcConfigurer {
         registry.addInterceptor(new RoleGuardInterceptor(principalResolver, objectMapper, Role.FACULTY))
                 .addPathPatterns("/api/governance/**");
         registry.addInterceptor(new RoleGuardInterceptor(principalResolver, objectMapper, Role.STUDENT))
-                .addPathPatterns("/api/intelligence/**");
+                .addPathPatterns("/api/intelligence/**", "/api/interview/**");
         registry.addInterceptor(new RoleGuardInterceptor(principalResolver, objectMapper, null))
                 .addPathPatterns("/api/learning/**");
     }
