@@ -1,4 +1,4 @@
-import { AppWindow, Binary, BriefcaseBusiness, ChartNoAxesColumn, Database, Play, Server, ServerCog, type LucideIcon } from 'lucide-react';
+import { AppWindow, Binary, BrainCircuit, BriefcaseBusiness, ChartNoAxesColumn, Database, Play, Server, ServerCog, type LucideIcon } from 'lucide-react';
 import { Card, Labeled, Spinner } from '../kit';
 import type { RoleProfile } from '../../learning/interview';
 
@@ -8,6 +8,7 @@ const ICONS: Record<string, LucideIcon> = {
   'devops-engineer': ServerCog,
   'data-engineer': Database,
   'fullstack-engineer': AppWindow,
+  'ai-ml-engineer': BrainCircuit,
 };
 const LENGTHS = [3, 5, 9];
 
@@ -27,7 +28,7 @@ export default function RoleSelectorCard({ roles, roleId, company, questionCount
   const role = roles.find((r) => r.roleId === roleId);
   return (
     <Card icon={BriefcaseBusiness} title="Which role are you preparing for?" hint="Readiness is measured on your own answers, and every question comes from the material you uploaded.">
-      <div role="group" aria-label="Role" className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+      <div role="group" aria-label="Role" className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
         {roles.map((r) => {
           const Icon = ICONS[r.roleId] ?? BriefcaseBusiness;
           return (

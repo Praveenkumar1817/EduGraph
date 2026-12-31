@@ -25,6 +25,8 @@ public class RoleProfileRegistry {
     private static final Subject OOPS = new Subject("OOPS", "OOP", "OOPS", "Object Oriented");
     private static final Subject SOFTWARE_ENGINEERING = new Subject("Software Engineering",
             "Software Engineering", "Software Design", "Design Patterns", "SDLC");
+    private static final Subject AI_ML = new Subject("AI / ML",
+            "AI", "ML", "Machine Learning", "Deep Learning", "NLP", "Data Science", "Statistics");
     private static final Subject OOPS_AND_SOFTWARE_ENGINEERING = new Subject("OOPS / Software Engineering",
             OOPS, SOFTWARE_ENGINEERING);
 
@@ -49,7 +51,11 @@ public class RoleProfileRegistry {
             new RoleProfile("fullstack-engineer", "Frontend / Full-Stack Engineer",
                     "Builds user interfaces and the services they talk to.",
                     List.of("Online coding assessment", "Web and networking fundamentals", "Object-oriented design", "Project discussion"),
-                    List.of(DSA.at(0.30, MUST_HAVE), NETWORKS.at(0.25, HIGH), DBMS.at(0.20, HIGH), OOPS_AND_SOFTWARE_ENGINEERING.at(0.25, HIGH))));
+                    List.of(DSA.at(0.30, MUST_HAVE), NETWORKS.at(0.25, HIGH), DBMS.at(0.20, HIGH), OOPS_AND_SOFTWARE_ENGINEERING.at(0.25, HIGH))),
+            new RoleProfile("ai-ml-engineer", "AI / ML Engineer",
+                    "Builds, evaluates, and deploys machine learning and NLP pipelines.",
+                    List.of("Python & DSA coding", "ML theory, loss functions & evaluation", "NLP / embeddings & RAG system design", "Project deep-dive"),
+                    List.of(AI_ML.at(0.40, MUST_HAVE), DSA.at(0.25, MUST_HAVE), DBMS.at(0.15, MEDIUM), OS.at(0.10, MEDIUM), SOFTWARE_ENGINEERING.at(0.10, MEDIUM))));
 
     public List<RoleProfile> all() {
         return ROLES;

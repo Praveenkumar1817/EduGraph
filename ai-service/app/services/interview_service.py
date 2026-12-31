@@ -136,21 +136,56 @@ def _fallback_questions(concept: str, domain: str, role: str, slots: Sequence[st
                     - 0.05 * (len(facts[i].text.split()) > 35))
         return sorted(pool, key=lambda i: (-signal(i), i))
 
+    def _contextual_prompt(concept: str, role: str, difficulty: str, lead_fact: str, is_coding: bool) -> str:
+        if is_coding:
+            return (
+                f"In a {role} coding round, walk through how you would implement or apply {concept} "
+                "using pseudocode or step-by-step logic, including time/space complexity and one edge case."
+            )
+        lower = lead_fact.lower()
+        if difficulty == PRACTICAL:
+            if any(k in lower for k in ("prevent", "avoid", "detect", "deadlock", "lock", "fail", "error")):
+                return (
+                    f"Production scenario ({role}): A service relying on {concept} begins degrading under load. "
+                    f"How would you diagnose the root cause, what mechanism of {concept} protects correctness, and what fix would you apply?"
+                )
+            return (
+                f"System design / debugging ({role}): Walk through a concrete scenario where {concept} determines system behavior. "
+                "Explain step by step what happens if it is misconfigured and how you would resolve it."
+            )
+        if difficulty == INTERMEDIATE:
+            if any(k in lower for k in ("whereas", "unlike", "compared", "trade-off", "differs", "instead")):
+                return (
+                    f"Interview deep-dive ({role}): What are the key trade-offs and differences in {concept} compared to alternatives, "
+                    "and when would you choose one over the other?"
+                )
+            return (
+                f"Interview deep-dive ({role}): Explain the internal mechanism of {concept}, the conditions it relies on, "
+                "and why it works (or breaks when those conditions fail)."
+            )
+        return (
+            f"Technical screening ({role}): Define {concept} clearly, explain how it works in practice, "
+            "and give one concrete example from your coursework or projects."
+        )
+
     questions, asked = [], {d: 0 for d in DIFFICULTIES}
     for difficulty in slots:
         coding = difficulty == PRACTICAL and domain.strip().upper() == "DSA"
-        templates = ((_CODING_TEMPLATE,) if coding else ()) + _TEMPLATES[difficulty]
-        prompts = [(t.format(concept=concept, role=role), t is _CODING_TEMPLATE) for t in templates]
+        # Further questions of a kind start where the one before stopped, so that they ask for something else.
+        ranked = rank(difficulty)
+        start = asked[difficulty] * _POINTS_PER_FALLBACK_QUESTION % len(ranked)
+        chosen = (ranked[start:] + ranked[:start])[:_POINTS_PER_FALLBACK_QUESTION]
+        lead_fact = facts[chosen[0]].text if chosen else ""
+
+        contextual = _contextual_prompt(concept, role, difficulty, lead_fact, coding)
+        templates = ((contextual,),) + ((_CODING_TEMPLATE,) if coding else ()) + _TEMPLATES[difficulty]
+        prompts = [(t if t is contextual else t.format(concept=concept, role=role), coding) for t in templates]
         fresh = [p for p in prompts if p[0].lower() not in exclude]
         if not fresh:
             continue
         prompt, is_coding = fresh[0]
         exclude.add(prompt.lower())
 
-        # Further questions of a kind start where the one before stopped, so that they ask for something else.
-        ranked = rank(difficulty)
-        start = asked[difficulty] * _POINTS_PER_FALLBACK_QUESTION % len(ranked)
-        chosen = (ranked[start:] + ranked[:start])[:_POINTS_PER_FALLBACK_QUESTION]
         asked[difficulty] += 1
         points = [(facts[i].naming(concept) or facts[i].text, facts[i]) for i in chosen]
         kind = "CODING" if is_coding else "SCENARIO" if difficulty == PRACTICAL else "CONCEPTUAL"

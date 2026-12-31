@@ -34,6 +34,11 @@ public class InterviewController {
         return interviewService.getReadiness(currentUser.id(), roleId, targetCompany);
     }
 
+    @GetMapping("/cheat-sheet")
+    public java.util.Map<String, Object> cheatSheet(@RequestParam String roleId) {
+        return interviewService.getRoleCheatSheet(currentUser.id(), roleId);
+    }
+
     @PostMapping("/sessions")
     public Session start(@RequestBody StartSession request) {
         return interviewService.startSession(currentUser.id(), request);

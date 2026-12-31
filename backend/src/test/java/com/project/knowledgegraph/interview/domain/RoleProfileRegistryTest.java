@@ -16,7 +16,7 @@ class RoleProfileRegistryTest {
 
     @Test
     void theWeightsOfEveryRoleAddUpAndOnlyMustHavesHaveAFloor() {
-        assertEquals(List.of("backend-developer", "dsa-sde1", "devops-engineer", "data-engineer", "fullstack-engineer"),
+        assertEquals(List.of("backend-developer", "dsa-sde1", "devops-engineer", "data-engineer", "fullstack-engineer", "ai-ml-engineer"),
                 registry.all().stream().map(RoleProfile::roleId).toList());
         for (RoleProfile role : registry.all()) {
             assertEquals(1.0, role.domainWeights().stream().mapToDouble(DomainWeight::weight).sum(), 1e-9, role.roleId());

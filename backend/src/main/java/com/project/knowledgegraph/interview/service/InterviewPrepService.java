@@ -484,4 +484,73 @@ public class InterviewPrepService {
         return new Attempt(a.getId(), a.getQuestionId(), a.getStudentAnswer(), a.getEvaluation(), a.isBktCounted(), a.getBktReason(),
                 a.getMasteryBefore(), a.getMasteryAfter(), a.getReadinessDelta(), a.getSubmittedAt());
     }
+
+    /** High-yield last-minute revision sheet grounded in the learner's role gaps and uploaded notes. */
+    public Map<String, Object> getRoleCheatSheet(String userId, String roleId) {
+        RoleProfile role = roleRegistry.get(roleId);
+        RoleReadiness readiness = getReadiness(userId, roleId, null);
+
+        List<String> gapIds = readiness.gaps().stream()
+                .map(RoleReadiness.Gap::conceptId)
+                .limit(8)
+                .toList();
+
+        List<Map<String, Object>> highYield = new ArrayList<>();
+        if (!gapIds.isEmpty()) {
+            Collection<Map<String, Object>> rows = neo4jClient.query("""
+                    MATCH (c:Concept)
+                    WHERE c.id IN $ids
+                    OPTIONAL MATCH (ch:Chunk)-[:MENTIONS]->(c)
+                    OPTIONAL MATCH (r:Resource {id: ch.resourceId})
+                    WITH c,
+                         collect(DISTINCT CASE WHEN ch IS NOT NULL THEN {
+                             content: left(ch.content, 220),
+                             title: coalesce(r.title, 'Uploaded Notes'),
+                             page: coalesce(ch.pageNumber, 1)
+                         } END)[0] AS topChunk
+                    RETURN c.id AS conceptId,
+                           c.name AS conceptName,
+                           coalesce(c.domain, 'General') AS domain,
+                           coalesce(c.description, '') AS description,
+                           topChunk
+                    """)
+                    .bind(gapIds).to("ids")
+                    .fetch()
+                    .all();
+
+            Map<String, RoleReadiness.Gap> gapMap = readiness.gaps().stream()
+                    .collect(Collectors.toMap(RoleReadiness.Gap::conceptId, g -> g, (a, b) -> a));
+
+            for (Map<String, Object> r : rows) {
+                String cid = String.valueOf(r.get("conceptId"));
+                String cname = String.valueOf(r.get("conceptName"));
+                RoleReadiness.Gap g = gapMap.get(cid);
+                String desc = String.valueOf(r.getOrDefault("description", "")).trim();
+                @SuppressWarnings("unchecked")
+                Map<String, Object> topChunk = (Map<String, Object>) r.get("topChunk");
+                String takeaway = !desc.isBlank() ? desc
+                        : (topChunk != null ? String.valueOf(topChunk.get("content")) : "Review core mechanism and trade-offs.");
+
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("conceptId", cid);
+                item.put("conceptName", cname);
+                item.put("domain", r.get("domain"));
+                item.put("masteryPct", g != null ? g.masteryPct() : 20);
+                item.put("reason", g != null ? g.reason() : "High-yield role topic");
+                item.put("keyTakeaway", takeaway);
+                item.put("sourceTitle", topChunk != null ? topChunk.get("title") : null);
+                item.put("sourcePage", topChunk != null ? topChunk.get("page") : null);
+                item.put("quickPrompt", "Explain " + cname + " in 60 seconds: definition, how it works, and 1 trade-off.");
+                highYield.add(item);
+            }
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("roleId", role.roleId());
+        out.put("roleTitle", role.title());
+        out.put("typicalRounds", role.typicalInterviewRounds());
+        out.put("overallReadinessPct", readiness.overallReadinessPct());
+        out.put("highYieldItems", highYield);
+        return out;
+    }
 }

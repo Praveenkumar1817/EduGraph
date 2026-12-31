@@ -55,6 +55,8 @@ export default function InterviewDrillPanel({ session: initial, gaps, headers, o
   const [difficulty, setDifficulty] = useState<Difficulty | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [retrying, setRetrying] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [busy, setBusy] = useState<'asking' | 'grading' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const editorId = useId();
@@ -70,9 +72,15 @@ export default function InterviewDrillPanel({ session: initial, gaps, headers, o
   const planned = Math.max(session.questionCount, questions.length);
   const text = (question && drafts[question.id]) ?? '';
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const show = (id: string | null) => {
     setCurrentId(id);
     setRetrying(false);
+    setShowHint(false);
     setError(null);
     top.current?.scrollIntoView({ block: 'start' });
   };
@@ -202,12 +210,29 @@ export default function InterviewDrillPanel({ session: initial, gaps, headers, o
         <Card><p role="status" className="mb-4 flex items-center gap-2 text-[13px] text-ink-2"><Spinner /> Looking for the next question in your material</p><Skeleton rows={2} className="h-16" /></Card>
       ) : question ? (
         <section aria-label={`Question about ${question.conceptName}`} className="card-surface space-y-5 p-5 sm:p-8">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold">{question.conceptName}</span>
-            <Badge>{humanize(question.difficulty)}</Badge>
-            <Badge mono title="BKT: how likely you have mastered it">Mastery {question.masteryPct == null ? 'not tested' : `${question.masteryPct}%`}</Badge>
-            <Badge icon={MODES[question.generationMode].icon} title={MODES[question.generationMode].title}>{MODES[question.generationMode].label}</Badge>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold">{question.conceptName}</span>
+              <Badge>{humanize(question.difficulty)}</Badge>
+              <Badge mono title="BKT: how likely you have mastered it">Mastery {question.masteryPct == null ? 'not tested' : `${question.masteryPct}%`}</Badge>
+              <Badge icon={MODES[question.generationMode].icon} title={MODES[question.generationMode].title}>{MODES[question.generationMode].label}</Badge>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="mono-metric text-xs text-ink-2" title="Elapsed mock interview time">
+                {String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:{String(elapsedSec % 60).padStart(2, '0')}
+              </span>
+              {!attempt && (
+                <button type="button" onClick={() => setShowHint((h) => !h)} className="btn-secondary btn-sm">
+                  {showHint ? 'Hide Hint' : 'Answer Framework'}
+                </button>
+              )}
+            </div>
           </div>
+          {showHint && !attempt && (
+            <div className="card-subtle px-4 py-3 text-xs leading-relaxed text-ink-2">
+              <strong className="text-ink">Interview Structure:</strong> 1) Crisp definition of {question.conceptName} → 2) Internal mechanism / how it works → 3) Trade-off, failure mode, or complexity (aim for {question.expectedPointCount} key points grounded in your notes).
+            </div>
+          )}
           <p className="text-lg font-medium leading-relaxed tracking-tight">{question.prompt}</p>
 
           {attempt && !retrying ? (

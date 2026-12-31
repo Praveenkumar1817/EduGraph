@@ -19,6 +19,7 @@ function InterviewPrep({ userId }: { userId: string }) {
   const [roles, setRoles] = useState<RoleProfile[]>([]);
   const [sessions, setSessions] = useState<InterviewSession[]>([]);
   const [report, setReport] = useState<RoleReadiness | null>(null);
+  const [cheatSheet, setCheatSheet] = useState<any>(null);
   const [session, setSession] = useState<InterviewSession | null>(null);
   const [company, setCompany] = useState('');
   const [questionCount, setQuestionCount] = useState(5);
@@ -45,10 +46,16 @@ function InterviewPrep({ userId }: { userId: string }) {
   };
 
   const loadReport = async (role: string) => {
-    const { data } = await axios.get<RoleReadiness>('/api/interview/readiness', {
-      params: { roleId: role, targetCompany: company.trim() || undefined }, headers,
-    });
-    if (mounted.current && (wanted.current.roleId === role || wanted.current.sessionId)) setReport(data);
+    const [{ data }, csRes] = await Promise.all([
+      axios.get<RoleReadiness>('/api/interview/readiness', {
+        params: { roleId: role, targetCompany: company.trim() || undefined }, headers,
+      }),
+      axios.get('/api/interview/cheat-sheet', { params: { roleId: role }, headers }).catch(() => ({ data: null }))
+    ]);
+    if (mounted.current && (wanted.current.roleId === role || wanted.current.sessionId)) {
+      setReport(data);
+      setCheatSheet(csRes.data);
+    }
   };
 
   const loadAll = async () => {
@@ -171,6 +178,41 @@ function InterviewPrep({ userId }: { userId: string }) {
           <div ref={auditRef} className="scroll-mt-6 empty:hidden">
             {shown && <ReadinessAuditPanel report={shown} busy={busy !== null} onPractise={start} onConvert={() => setConverting(true)} />}
           </div>
+          {cheatSheet?.highYieldItems?.length > 0 && (
+            <section className="card-surface space-y-4 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold">Last-Minute Revision Sheet: {cheatSheet.roleTitle}</h3>
+                  <p className="text-xs text-ink-2">High-yield weak topics grounded in your notes — review the takeaway or drill one directly.</p>
+                </div>
+                <span className="mono-metric text-xs text-ink-2">{cheatSheet.highYieldItems.length} high-yield topics</span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {cheatSheet.highYieldItems.map((item: any) => (
+                  <div key={item.conceptId} className="card-subtle flex flex-col justify-between gap-2.5 p-4 text-xs">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-ink">{item.conceptName}</span>
+                        <span className="mono-metric text-ink-2">{item.masteryPct}% mastery</span>
+                      </div>
+                      <p className="mt-1.5 leading-relaxed text-ink-2">{item.keyTakeaway}</p>
+                      {item.sourceTitle && (
+                        <div className="mt-1 text-[11px] text-ink-3">Source: {item.sourceTitle} (p.{item.sourcePage || 1})</div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => start(item.conceptId)}
+                      className="btn-secondary btn-sm w-fit"
+                    >
+                      Drill {item.conceptName}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           <InterviewHistoryPanel sessions={sessions} onOpen={(id) => { setError(null); setParams({ ...(roleId && { role: roleId }), session: id }); }} />
         </>
       )}
