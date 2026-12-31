@@ -4,7 +4,7 @@ import FeynmanPanel from '../components/FeynmanPanel';
 import MisconceptionPanel from '../components/MisconceptionPanel';
 import WorkflowPlan from '../components/WorkflowPlan';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { HeaderActions, useShellLearner } from '../components/shell';
+import { HeaderActions, useGlobalLearner } from '../components/shell';
 import {
   Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Skeleton, Spinner, StatusBadge, toneOf,
 } from '../components/kit';
@@ -29,7 +29,7 @@ function HistoryCard({ title, items, empty, render }: { title: string; items: an
 }
 
 export default function IntelligencePage() {
-  const [userId, setUserId] = useState<string>('default-user');
+  const [userId, setUserId] = useGlobalLearner();
   const [context, setContext] = useState<any>(null);
   const [strategy, setStrategy] = useState<any>(null);
   const [workflows, setWorkflows] = useState<any[]>([]);
@@ -61,7 +61,6 @@ export default function IntelligencePage() {
   const headers = { 'X-User-Id': userId };
   // An answer can arrive after the learner was switched, and must not show one learner's data to another
   const currentUser = useRef(userId);
-  useShellLearner(userId);
 
   const loadAll = async () => {
     setLoading(true);

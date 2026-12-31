@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { HeaderActions } from '../components/shell';
 import {
-  Badge, Card, Count, EmptyState, Kpi, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Skeleton, Spinner, StatusBadge, toneOf, type Tone,
+  Badge, Card, ConfirmModal, Count, EmptyState, Kpi, Labeled, LoadError, Meter, Modal, Notice, Page, RadialRing, reasonOf, Skeleton, Spinner, StatusBadge, toneOf, type Tone,
 } from '../components/kit';
 
 /** Marks or questions per unit, outcome or level, as bars on one scale */
@@ -56,6 +56,11 @@ export default function GovernanceStudio() {
   const [auditResult, setAuditResult] = useState<any>(null);
   const [coursesState, setCoursesState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [error, setError] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: 'course'; courseId: string }
+    | { kind: 'material'; fileName: string; section: string }
+    | null
+  >(null);
 
   const loadCourses = async (selectId?: string) => {
     try {
@@ -178,26 +183,27 @@ export default function GovernanceStudio() {
     }
   };
 
-  const handleDeleteCourse = async (cid: string) => {
-    if (!window.confirm('Delete this OBE course, syllabus units, and faculty slides?')) return;
-    try {
-      await axios.delete(`/api/governance/courses/${cid}`);
-      setSelectedCourseId('');
-      setCourseDetails(null);
-      loadCourses();
-    } catch (err) {
-      console.error(err);
-      setError(reasonOf(err, 'The course could not be deleted. Please try again.'));
+  const confirmDeleteAction = async () => {
+    if (!pendingConfirm) return;
+    const action = pendingConfirm;
+    setPendingConfirm(null);
+    if (action.kind === 'course') {
+      try {
+        await axios.delete(`/api/governance/courses/${action.courseId}`);
+        setSelectedCourseId('');
+        setCourseDetails(null);
+        loadCourses();
+      } catch (err) {
+        console.error(err);
+        setError(reasonOf(err, 'The course could not be deleted. Please try again.'));
+      }
+      return;
     }
-  };
-
-  const handleDeleteMaterial = async (fileName: string, section: string) => {
     if (!selectedCourseId) return;
-    if (!window.confirm(`Remove "${fileName}" (${section}) from this course?`)) return;
     setLoading(true);
     try {
       const res = await axios.delete(`/api/governance/courses/${selectedCourseId}/materials`, {
-        params: { fileName, section }
+        params: { fileName: action.fileName, section: action.section }
       });
       setCourseDetails(res.data);
       loadCourses();
@@ -292,7 +298,7 @@ export default function GovernanceStudio() {
         {courses.map((c: any) => <option key={c.id} value={c.id}>{c.code ? `${c.code}: ` : ''}{c.name}</option>)}
       </select>
       {selectedCourseId && (
-        <button onClick={() => handleDeleteCourse(selectedCourseId)} aria-label="Delete selected course" title="Delete selected course" className="btn-ghost btn-icon hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
+        <button onClick={() => setPendingConfirm({ kind: 'course', courseId: selectedCourseId })} aria-label="Delete selected course" title="Delete selected course" className="btn-ghost btn-icon hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
       )}
     </>
   );
@@ -326,10 +332,31 @@ export default function GovernanceStudio() {
 
       {courseDetails && (
         <>
+          <nav aria-label="OBE workflow steps" className="no-print grid gap-2 rounded-xl border bg-surface p-2 sm:grid-cols-3">
+            <a href="#obe-step-1" className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-[13px] transition-colors hover:bg-subtle">
+              <span className="flex items-center gap-2 font-medium"><Badge mono tone={units.length > 0 ? 'ok' : 'none'}>1</Badge> Syllabus &amp; COs</span>
+              <span className="mono-metric text-xs text-ink-3">{units.length} units</span>
+            </a>
+            <a href="#obe-step-2" className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-[13px] transition-colors hover:bg-subtle">
+              <span className="flex items-center gap-2 font-medium"><Badge mono tone={(courseDetails.materials?.length ?? 0) > 0 ? 'ok' : 'warn'}>2</Badge> Course Materials</span>
+              <span className="mono-metric text-xs text-ink-3">{courseDetails.coveragePct ?? 0}%</span>
+            </a>
+            <a href="#obe-step-3" className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-[13px] transition-colors hover:bg-subtle">
+              <span className="flex items-center gap-2 font-medium"><Badge mono tone={summary ? (summary.blueprintStatus === 'PASS' ? 'ok' : 'risk') : 'accent'}>3</Badge> Exam Paper Audit</span>
+              <span className="text-xs text-ink-3">{summary ? `${summary.syllabusAlignmentPct}% aligned` : 'Ready'}</span>
+            </a>
+          </nav>
+
           <div className="no-print grid items-start gap-6 lg:grid-cols-12">
             <Card
+              id="obe-step-1"
               icon={Layers} title="Syllabus coverage" className="lg:col-span-7"
-              action={<span className="text-[13px] text-ink-2">{courseDetails.coveredUnits} of {courseDetails.totalUnits} units <span className="mono-metric ml-1 font-semibold text-ink">{courseDetails.coveragePct}%</span></span>}
+              action={
+                <div className="flex items-center gap-3">
+                  <span className="text-[13px] text-ink-2">{courseDetails.coveredUnits} of {courseDetails.totalUnits} units</span>
+                  <RadialRing value={courseDetails.coveragePct ?? 0} size={48} tone={(courseDetails.coveragePct ?? 0) >= 80 ? 'ok' : 'accent'} />
+                </div>
+              }
             >
               <Meter thick label="Syllabus coverage" parts={[{ value: courseDetails.coveragePct, tone: 'ok', label: 'Covered' }]} />
               <ul className="-mb-3 mt-4 divide-y">
@@ -349,7 +376,7 @@ export default function GovernanceStudio() {
               </ul>
             </Card>
 
-            <Card icon={UploadCloud} title="Lecture slides and notes" className="lg:col-span-5" hint="Add the material of each section. It is mapped to the units, and sections are compared with each other.">
+            <Card id="obe-step-2" icon={UploadCloud} title="Lecture slides and notes" variant="subtle" className="lg:col-span-5" hint="Add the material of each section. It is mapped to the units, and sections are compared with each other.">
               <form onSubmit={handleUploadMaterial} className="space-y-4">
                 <Labeled label="Teaching section">
                   <select value={sectionLabel} onChange={(e) => setSectionLabel(e.target.value)} className="field">
@@ -368,7 +395,7 @@ export default function GovernanceStudio() {
                   {courseDetails.materials.map((m: any) => (
                     <li key={`${m.section}/${m.fileName}`} className="flex items-center gap-3 py-2 text-[13px]">
                       <div className="min-w-0 flex-1"><div className="truncate font-medium">{m.fileName}</div><div className="text-xs tabular-nums text-ink-3">{m.section}, {m.slideCount} pages</div></div>
-                      <button onClick={() => handleDeleteMaterial(m.fileName, m.section)} disabled={loading} aria-label={`Remove ${m.fileName}`} title="Remove material" className="btn-ghost btn-icon btn-sm hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
+                      <button onClick={() => setPendingConfirm({ kind: 'material', fileName: m.fileName, section: m.section })} disabled={loading} aria-label={`Remove ${m.fileName}`} title="Remove material" className="btn-ghost btn-icon btn-sm hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
                     </li>
                   ))}
                 </ul>
@@ -377,6 +404,8 @@ export default function GovernanceStudio() {
           </div>
 
           <Card
+            id="obe-step-3"
+            variant="featured"
             icon={FileCheck2} title="Exam paper audit" hint="Checks every question against the syllabus and Bloom's levels, and cites the slides that answer it."
             action={auditResult && (
               <span className="no-print flex gap-2">
@@ -413,9 +442,21 @@ export default function GovernanceStudio() {
                 </Notice>
 
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <Kpi label="Syllabus alignment" value={`${summary.syllabusAlignmentPct}%`} insight={`${summary.inSyllabusCount} of ${summary.totalQuestions ?? questions.length} questions`} />
+                  <div className="card-surface flex items-center justify-between gap-3 p-4">
+                    <div>
+                      <div className="text-[13px] font-medium text-ink-2">Syllabus alignment</div>
+                      <p className="mt-1 text-xs text-ink-3">{summary.inSyllabusCount} of {summary.totalQuestions ?? questions.length} questions</p>
+                    </div>
+                    <RadialRing value={summary.syllabusAlignmentPct ?? 0} size={60} tone={(summary.syllabusAlignmentPct ?? 0) >= 85 ? 'ok' : 'warn'} />
+                  </div>
                   <Kpi label="Outside the syllabus" tone={summary.outOfSyllabusCount > 0 ? 'risk' : 'ok'} value={summary.outOfSyllabusCount} insight={summary.outOfSyllabusCount > 0 ? 'Listed below' : 'No question to replace'} />
-                  <Kpi label="Higher-order thinking" tone={summary.hotPct >= summary.targetHotPct ? 'ok' : 'warn'} value={`${summary.hotPct}%`} insight={`The target is ${summary.targetHotPct}%`} />
+                  <div className="card-surface flex items-center justify-between gap-3 p-4">
+                    <div>
+                      <div className="text-[13px] font-medium text-ink-2">Higher-order thinking</div>
+                      <p className="mt-1 text-xs text-ink-3">Target {summary.targetHotPct}% (Apply–Create)</p>
+                    </div>
+                    <RadialRing value={summary.hotPct ?? 0} size={60} tone={summary.hotPct >= summary.targetHotPct ? 'ok' : 'warn'} />
+                  </div>
                   <Kpi label="Total marks" value={summary.totalMarks} insight="Added up over all questions" />
                 </div>
 
@@ -524,6 +565,19 @@ export default function GovernanceStudio() {
             </div>
           </form>
         </Modal>
+      )}
+      {pendingConfirm && (
+        <ConfirmModal
+          title={pendingConfirm.kind === 'course' ? 'Delete OBE course' : 'Remove course material'}
+          message={
+            pendingConfirm.kind === 'course'
+              ? 'Delete this OBE course, its syllabus units, and all uploaded faculty slides?'
+              : <>Remove <span className="font-medium text-ink">“{pendingConfirm.fileName}”</span> ({pendingConfirm.section}) from this course?</>
+          }
+          confirmLabel={pendingConfirm.kind === 'course' ? 'Delete course' : 'Remove'}
+          onConfirm={confirmDeleteAction}
+          onCancel={() => setPendingConfirm(null)}
+        />
       )}
     </Page>
   );

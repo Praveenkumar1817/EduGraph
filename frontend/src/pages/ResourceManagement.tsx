@@ -4,7 +4,7 @@ import axios from 'axios';
 import { CircleAlert, Download, FileUp, Folder, FolderInput, Globe, Library, Search, Trash2, UploadCloud } from 'lucide-react';
 import { FileTypeBadge } from '../components/FileTypeBadge';
 import { HeaderActions } from '../components/shell';
-import { Count, EmptyState, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Spinner } from '../components/kit';
+import { ConfirmModal, Count, EmptyState, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Spinner } from '../components/kit';
 import { navItem, segment, segmentGroup } from '../components/ui';
 
 const ACCEPTED = '.pdf,.txt,.md,.docx,.pptx';
@@ -23,6 +23,7 @@ export default function ResourceManagement() {
   const [error, setError] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [moving, setMoving] = useState<{ id: string; title: string; topic: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   const [uploadMode, setUploadMode] = useState<'file' | 'url'>('file');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ stage: string; processed: number; total: number } | null>(null);
@@ -47,8 +48,10 @@ export default function ResourceManagement() {
   }, []);
 
   
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this resource and all its sections and chunks?')) return;
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const { id } = pendingDelete;
+    setPendingDelete(null);
     setError(null);
     try {
       await axios.delete(`/api/resources/${id}`);
@@ -231,6 +234,17 @@ export default function ResourceManagement() {
         <button onClick={openUpload} aria-label="Add material" className="btn-primary"><UploadCloud className="h-4 w-4" /><span className="max-sm:hidden">Add material</span></button>
       </HeaderActions>
 
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <div role="tablist" aria-label="Library sections" className="flex gap-1.5">
+          <Link to="/resources" role="tab" aria-selected="true" className={`h-8 px-3 text-[13px] ${navItem(true)}`}>
+            <Library className="h-4 w-4" /> Resources <Count>{resources.length}</Count>
+          </Link>
+          <Link to="/curriculum" role="tab" aria-selected="false" className={`h-8 px-3 text-[13px] ${navItem(false)}`}>
+            <Folder className="h-4 w-4" /> Semester Curriculum
+          </Link>
+        </div>
+      </div>
+
       {error && !showUploadModal && !moving && <Notice tone="risk" icon={CircleAlert} role="alert">{error}</Notice>}
       {uploading && !showUploadModal && (
         <Notice tone="accent" role="status">
@@ -281,7 +295,7 @@ export default function ResourceManagement() {
                 <FileTypeBadge type={r.resourceType} source={r.source} />
                 <div className="relative z-[1] flex">
                   <button onClick={() => { setError(null); setMoving({ id: r.id, title: r.title, topic: r.topic || 'General' }); }} aria-label={`Move ${r.title} to another topic`} title="Move to another topic folder" className="btn-ghost btn-icon btn-sm"><FolderInput className="h-4 w-4" /></button>
-                  <button onClick={() => handleDelete(r.id)} aria-label={`Remove ${r.title}`} title="Remove resource" className="btn-ghost btn-icon btn-sm hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
+                  <button onClick={() => setPendingDelete({ id: r.id, title: r.title })} aria-label={`Remove ${r.title}`} title="Remove resource" className="btn-ghost btn-icon btn-sm hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
                 </div>
               </div>
               {/* The link covers the card; the buttons above lie on top of it */}
@@ -372,6 +386,15 @@ export default function ResourceManagement() {
             </div>
           </form>
         </Modal>
+      )}
+      {pendingDelete && (
+        <ConfirmModal
+          title="Remove material"
+          message={<>Remove <span className="font-medium text-ink">“{pendingDelete.title}”</span> and all of its sections and passages?</>}
+          confirmLabel="Remove"
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </Page>
   );

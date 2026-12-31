@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import axios from 'axios';
 import { Link } from 'react-router-dom';
-import { CircleX, Hourglass, LockOpen, type LucideIcon } from 'lucide-react';
-import { Badge, Card, Kpi, LoadError } from './kit';
+import { ChevronDown, CircleX, Hourglass, LockOpen, type LucideIcon } from 'lucide-react';
+import { Badge, Card, Count, Kpi, LoadError } from './kit';
 import type { ConceptNode } from '../learning/concepts';
 import { openMisconceptions } from '../learning/feynman';
 import { RISK_STYLE } from '../learning/nodeStyle';
@@ -17,7 +17,7 @@ function Detail({ icon, title, total, link, children }: {
   icon: LucideIcon; title: string; total: number; link?: { to: string; label: string }; children: ReactNode;
 }) {
   return (
-    <Card icon={icon} title={title} className="flex flex-col">
+    <Card icon={icon} title={title} variant="subtle" className="flex flex-col">
       <div className="flex-1 space-y-2.5 text-[13px] leading-relaxed text-ink-2">{children}</div>
       {(link || total > SHOWN) && (
         <div className="mt-4 flex items-center justify-between gap-3 text-[13px]">
@@ -47,6 +47,7 @@ export default function LearningOutlook({ version, children }: {
   const [now, setNow] = useState(() => Date.now());
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [watchlistOpen, setWatchlistOpen] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -104,58 +105,76 @@ export default function LearningOutlook({ version, children }: {
 
       {children}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Detail icon={Hourglass} title="Memory watchlist" total={Math.max(fading.length, weak.length)} link={{ to: '/graph', label: 'See the forecast in the graph' }}>
-          {fading.length === 0 && weak.length === 0 && (
-            <p>{reviewedCount === 0
-              ? 'There is no forecast yet. It starts with your first quiz or explanation.'
-              : `Everything you reviewed stays fresh for the next ${OUTLOOK_DAYS} days.`}</p>
-          )}
-          {fading.length > 0 && <p className="text-xs text-ink-3">Recall today and in {OUTLOOK_DAYS} days, without a review</p>}
-          {fading.slice(0, SHOWN).map(({ concept, today, later }) => {
-            const risk = RISK_STYLE[retentionRisk(later)];
-            return (
-              <Row key={concept.id} name={concept.name}>
-                <span className="mono-metric flex shrink-0 items-center gap-1.5 text-xs" title={`${risk.label} in ${OUTLOOK_DAYS} days without a review`}>
-                  <span className={`h-2 w-2 rounded-full ${risk.bar}`} /> {percent(today)} → {percent(later)}
-                </span>
-              </Row>
-            );
-          })}
-          {weak.length > 0 && <p className="pt-1 text-xs text-ink-3">Still weak</p>}
-          {weak.slice(0, SHOWN).map((c) => (
-            <Row key={c.id} name={c.name}><span className="mono-metric shrink-0 text-xs">{percent(c.pMastery ?? 0)} mastery</span></Row>
-          ))}
-        </Detail>
-
-        <Detail icon={LockOpen} title="What opens if you master…" total={outlook.unlocks.length}>
-          {outlook.unlocks.length === 0 && <p>No single concept unlocks another one at the moment.</p>}
-          {outlook.unlocks.slice(0, SHOWN).map(({ concept, unlocks }) => (
-            <Link
-              key={concept.id} to={`/graph?whatIf=${encodeURIComponent(concept.id)}`}
-              className="-mx-2 block rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-subtle"
-            >
-              <span className="flex items-center justify-between gap-3">
-                <span className="truncate font-medium text-ink">{concept.name}</span><Badge tone="accent" mono>+{unlocks.length}</Badge>
-              </span>
-              <span className="block truncate text-xs" title={unlocks.map((c) => c.name).join(', ')}>{unlocks.map((c) => c.name).join(', ')}</span>
-            </Link>
-          ))}
-        </Detail>
-
-        <Detail
-          icon={CircleX} title="Open misconceptions" total={misconceptions?.length ?? 0}
-          link={misconceptions?.length ? { to: '/intelligence#misconceptions', label: 'Revisit them' } : undefined}
+      <div className="rounded-xl border bg-surface">
+        <button
+          type="button"
+          aria-expanded={watchlistOpen}
+          onClick={() => setWatchlistOpen((o) => !o)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-subtle/60"
         >
-          {misconceptions === null && <p>Your misconceptions could not be loaded.</p>}
-          {misconceptions?.length === 0 && <p>None are open. Explain a concept in a learning session to check your understanding.</p>}
-          {misconceptions?.slice(0, SHOWN).map((m) => (
-            <div key={m.id}>
-              <span className="font-medium text-ink">{nameOf.get(m.conceptId) ?? 'Concept'}</span>
-              <p className="line-clamp-2 break-words">“{m.claim}”</p>
-            </div>
-          ))}
-        </Detail>
+          <span className="flex flex-wrap items-center gap-2 text-[13px] font-semibold">
+            Memory watchlist, unlocks &amp; misconceptions
+            <Count>{fading.length + weak.length} fading/weak</Count>
+            <Count>{outlook.unlocks.length} unlocks</Count>
+            {misconceptions && <Count>{misconceptions.length} misconceptions</Count>}
+          </span>
+          <ChevronDown className={`h-4 w-4 shrink-0 text-ink-3 transition-transform duration-150 ${watchlistOpen ? 'rotate-180' : ''}`} />
+        </button>
+        {watchlistOpen && (
+          <div className="grid gap-6 border-t p-4 lg:grid-cols-3">
+            <Detail icon={Hourglass} title="Memory watchlist" total={Math.max(fading.length, weak.length)} link={{ to: '/graph', label: 'See the forecast in the graph' }}>
+              {fading.length === 0 && weak.length === 0 && (
+                <p>{reviewedCount === 0
+                  ? 'There is no forecast yet. It starts with your first quiz or explanation.'
+                  : `Everything you reviewed stays fresh for the next ${OUTLOOK_DAYS} days.`}</p>
+              )}
+              {fading.length > 0 && <p className="text-xs text-ink-3">Recall today and in {OUTLOOK_DAYS} days, without a review</p>}
+              {fading.slice(0, SHOWN).map(({ concept, today, later }) => {
+                const risk = RISK_STYLE[retentionRisk(later)];
+                return (
+                  <Row key={concept.id} name={concept.name}>
+                    <span className="mono-metric flex shrink-0 items-center gap-1.5 text-xs" title={`${risk.label} in ${OUTLOOK_DAYS} days without a review`}>
+                      <span className={`h-2 w-2 rounded-full ${risk.bar}`} /> {percent(today)} → {percent(later)}
+                    </span>
+                  </Row>
+                );
+              })}
+              {weak.length > 0 && <p className="pt-1 text-xs text-ink-3">Still weak</p>}
+              {weak.slice(0, SHOWN).map((c) => (
+                <Row key={c.id} name={c.name}><span className="mono-metric shrink-0 text-xs">{percent(c.pMastery ?? 0)} mastery</span></Row>
+              ))}
+            </Detail>
+
+            <Detail icon={LockOpen} title="What opens if you master…" total={outlook.unlocks.length}>
+              {outlook.unlocks.length === 0 && <p>No single concept unlocks another one at the moment.</p>}
+              {outlook.unlocks.slice(0, SHOWN).map(({ concept, unlocks }) => (
+                <Link
+                  key={concept.id} to={`/graph?whatIf=${encodeURIComponent(concept.id)}`}
+                  className="-mx-2 block rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-subtle"
+                >
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="truncate font-medium text-ink">{concept.name}</span><Badge tone="accent" mono>+{unlocks.length}</Badge>
+                  </span>
+                  <span className="block truncate text-xs" title={unlocks.map((c) => c.name).join(', ')}>{unlocks.map((c) => c.name).join(', ')}</span>
+                </Link>
+              ))}
+            </Detail>
+
+            <Detail
+              icon={CircleX} title="Open misconceptions" total={misconceptions?.length ?? 0}
+              link={misconceptions?.length ? { to: '/intelligence#misconceptions', label: 'Revisit them' } : undefined}
+            >
+              {misconceptions === null && <p>Your misconceptions could not be loaded.</p>}
+              {misconceptions?.length === 0 && <p>None are open. Explain a concept in a learning session to check your understanding.</p>}
+              {misconceptions?.slice(0, SHOWN).map((m) => (
+                <div key={m.id}>
+                  <span className="font-medium text-ink">{nameOf.get(m.conceptId) ?? 'Concept'}</span>
+                  <p className="line-clamp-2 break-words">“{m.claim}”</p>
+                </div>
+              ))}
+            </Detail>
+          </div>
+        )}
       </div>
     </>
   );

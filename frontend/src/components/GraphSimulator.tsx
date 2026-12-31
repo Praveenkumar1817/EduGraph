@@ -32,7 +32,7 @@ export function GraphLegend({ dayOffset, assuming }: { dayOffset: number; assumi
 }
 
 /** The dock: the day of the forecast, the What-If question, and what both make of the graph. */
-export function ForecastControls({ dayOffset, assuming, counts, unlocked, selected, selectedAssumed, onDayChange, onToggleSelected, onReset }: {
+export function ForecastControls({ dayOffset, assuming, counts, unlocked, selected, selectedAssumed, open, onToggleOpen, onDayChange, onToggleSelected, onReset }: {
   dayOffset: number;
   assuming: boolean;
   counts: Record<RetentionRisk | 'unavailable', number>;
@@ -41,12 +41,39 @@ export function ForecastControls({ dayOffset, assuming, counts, unlocked, select
   /** The concept the What-If button asks about: selected, and not mastered yet */
   selected?: ConceptNode;
   selectedAssumed: boolean;
+  open: boolean;
+  onToggleOpen: () => void;
   onDayChange: (day: number) => void;
   onToggleSelected: () => void;
   onReset: () => void;
 }) {
   const simulating = dayOffset > 0 || assuming;
   const projected = counts.healthy + counts.warning + counts.high;
+  if (!open && !simulating) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          className="glass flex h-9 items-center gap-2 px-3.5 text-[13px] font-medium text-ink transition-colors hover:border-accent"
+        >
+          <CalendarClock className="h-4 w-4 text-accent-text" />
+          <span>Forecast &amp; What-If</span>
+        </button>
+        {selected && (
+          <button
+            type="button"
+            onClick={onToggleSelected}
+            title={`What if I mastered ${selected.name}?`}
+            className="glass flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-ink-2 transition-colors hover:border-accent hover:text-ink"
+          >
+            <Lightbulb className="h-3.5 w-3.5 text-accent-text" />
+            <span>What if I mastered {selected.name}?</span>
+          </button>
+        )}
+      </div>
+    );
+  }
   return (
     <section aria-label="Memory forecast" className="glass w-[min(680px,calc(100vw-2rem))] px-4 py-3">
       <div className="flex items-center justify-between gap-3">
@@ -58,6 +85,9 @@ export function ForecastControls({ dayOffset, assuming, counts, unlocked, select
           <output htmlFor="day-offset" className="mono-metric text-[13px] font-semibold">{dayLabel(dayOffset)}</output>
           <button type="button" onClick={onReset} disabled={!simulating} aria-label="Reset the simulation" title="Reset the simulation" className="btn-ghost btn-icon btn-sm">
             <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={onToggleOpen} aria-label="Collapse forecast dock" title="Collapse forecast dock" className="btn-ghost btn-icon btn-sm">
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>

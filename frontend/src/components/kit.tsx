@@ -59,11 +59,12 @@ export function TelemetryPills({ mastery, recall }: { mastery?: number | null; r
   );
 }
 
-export function Card({ title, icon: Icon, hint, action, id, label, className = '', children }: {
-  title?: ReactNode; icon?: LucideIcon; hint?: ReactNode; action?: ReactNode; id?: string; label?: string; className?: string; children?: ReactNode;
+export function Card({ title, icon: Icon, hint, action, id, label, variant = 'default', className = '', children }: {
+  title?: ReactNode; icon?: LucideIcon; hint?: ReactNode; action?: ReactNode; id?: string; label?: string; variant?: 'default' | 'featured' | 'subtle'; className?: string; children?: ReactNode;
 }) {
+  const surfaceClass = variant === 'featured' ? 'card-featured' : variant === 'subtle' ? 'card-subtle' : 'card-surface';
   return (
-    <section id={id} aria-label={label} className={`card-surface min-w-0 p-5 ${className}`}>
+    <section id={id} aria-label={label} className={`${surfaceClass} min-w-0 p-5 ${className}`}>
       {(title || action) && (
         <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">
@@ -242,4 +243,75 @@ export function reasonOf(error: unknown, fallback: string): string {
   const response = (error as { response?: { status?: number; data?: { error?: unknown } } } | null)?.response;
   const reason = response?.data?.error;
   return typeof reason === 'string' && response?.status !== 500 ? reason : fallback;
+}
+
+/** Compact SVG donut progress indicator for coverage, alignment and readiness metrics. */
+export function RadialRing({ value, total = 100, size = 64, tone = 'ok', label }: {
+  value: number; total?: number; size?: number; tone?: Tone; label?: string;
+}) {
+  const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((value / total) * 100))) : 0;
+  const stroke = 6;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference * (1 - pct / 100);
+  const strokeColor = tone === 'ok' ? 'var(--ok)' : tone === 'warn' ? 'var(--warn)' : tone === 'risk' ? 'var(--risk)' : tone === 'accent' ? 'var(--accent-primary)' : 'var(--none-bar)';
+  return (
+    <div className="inline-flex shrink-0 flex-col items-center gap-1" title={label ? `${label}: ${pct}%` : `${pct}%`}>
+      <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--bg-subtle)" strokeWidth={stroke} />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            className="transition-[stroke-dashoffset] duration-300"
+          />
+        </svg>
+        <span className="mono-metric absolute text-[13px] font-semibold text-ink">{pct}%</span>
+      </div>
+      {label && <span className="text-[11px] font-medium text-ink-3">{label}</span>}
+    </div>
+  );
+}
+
+/** In-app replacement for window.confirm built on the native dialog modal. */
+export function ConfirmModal({
+  title,
+  message,
+  confirmLabel = 'Confirm',
+  danger = true,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  title: ReactNode;
+  message: ReactNode;
+  confirmLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Modal title={title} onClose={onCancel}>
+      <p className="text-[13.5px] leading-relaxed text-ink-2">{message}</p>
+      <div className="flex justify-end gap-2 pt-1">
+        <button type="button" onClick={onCancel} disabled={busy} className="btn-ghost">Cancel</button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={busy}
+          className={danger ? 'btn-secondary border-risk-line bg-risk-tint text-risk hover:bg-risk/15' : 'btn-primary'}
+        >
+          {busy && <Spinner />}{confirmLabel}
+        </button>
+      </div>
+    </Modal>
+  );
 }
