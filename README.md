@@ -60,7 +60,7 @@ npm run dev
 ### 6. Authentication (optional)
 By default the app runs in **demo mode**: no login, and requests act as `default-user` with both student and faculty access. An `X-User-Id` header (or, on `/api/learning/**`, a `userId` parameter) selects another student. Demo mode separates users but does not authenticate them.
 
-To require signed tokens on `/api/intelligence/**` and `/api/interview/**` (role `STUDENT`), `/api/governance/**` (role `FACULTY`) and `/api/learning/**` (any role), start the backend with:
+To require signed tokens on `/api/intelligence/**`, `/api/interview/**` and `/api/placement/**` (role `STUDENT`), `/api/governance/**` (role `FACULTY`) and `/api/learning/**` (any role), start the backend with:
 
 | Variable | Purpose |
 |---|---|
@@ -79,6 +79,7 @@ cd backend
 ./mvnw test -Dtest=GraphQueryScopingIT       # needs Neo4j only; rolls back everything it writes
 ./mvnw test -Dtest=DbmsExamWorkflowE2EIT     # needs Docker, the AI service (8000) and the backend (8081) running
 ./mvnw test -Dtest=FeynmanTeachBackE2EIT     # needs the same; removes the data it creates
+./mvnw test -Dtest=PlacementE2EIT            # needs the same, and the code sandbox image
 
 cd ../ai-service
 python -m pytest                             # loads the real models
@@ -96,13 +97,57 @@ npm test                                     # needs Node.js 22.6 or later
 - **Teach-Back:** Explain a concept in your own words. Each sentence is compared with your uploaded material, with quotes, and mistakes are kept as misconceptions to revisit.
 - **Forecast and What-If:** On the graph page, move up to 14 days ahead to see what you will forget, or assume a concept is mastered to see what it unlocks. Neither changes your progress.
 
-- **Interview Prep:** See how ready you are for a role, close the gaps in prerequisite order, and answer mock interview questions made from your own notes.
+- **Interview Prep:** Paste a job description, see what it asks for and what you have shown so far, follow a day-by-day plan, and practise in interviews that react to your answers. Code is really executed.
+- **Role Drills:** See how ready you are for a role, close the gaps in prerequisite order, and answer mock interview questions made from your own notes.
 
 How Teach-Back and the forecast work, their API and settings: [Feynman Teach-Back and Graph Simulator](docs/architecture/teach-back-and-simulator.md).
 
-### Interview Prep Mode
+### Prepare for a job
 
 Open **Interview Prep** in the sidebar (`/interview`).
+
+1. **Add a job.** Paste the description or give its URL, with the interview date if you know it. The analysis lists the requirements with the sentence each one comes from, and says what is required, preferred or only hinted at.
+2. **Follow the plan.** Every activity says why it is there and what it will show. The plan changes after each interview.
+3. **Start an interview:** fundamentals, coding, debugging, system design, project or behavioural. The next question depends on your last answer. Unclear and missing points are followed up, strong answers lead to harder questions.
+4. **Read the report.** It shows what you demonstrated, with your own words as evidence, and what to work on. The next step also appears on the Student Hub.
+
+EduGraph never states a chance of success. A competency is *not enough evidence*, *developing*, *demonstrated* or *consistently demonstrated*, and every state lists the answers behind it.
+
+**Running code needs Docker** and an image that you build once (about 900 MB):
+
+```bash
+docker build -t edugraph-sandbox:1 ai-service/sandbox
+```
+
+Programs run in a container without network access and with tight limits. Without the image, coding interviews still work, but the report says that the program was not executed.
+
+| Endpoint, under `/api/placement` | Purpose |
+|---|---|
+| `POST`, `GET /opportunities`; `GET`, `PUT`, `DELETE /opportunities/{id}` | Jobs. Deleting one also deletes its interviews and their evidence |
+| `POST /opportunities/{id}/analyse` | Analyse the description; `?force=true` repeats it |
+| `GET /opportunities/{id}/requirements`, `/competencies`, `/readiness`, `/analytics` | What the job needs, and what you have shown |
+| `GET /opportunities/{id}/plan`, `POST .../plan/generate`, `POST .../plan/study-goal` | The plan; renew it; turn it into a study goal |
+| `POST /activities/{id}/complete` | Mark an activity as done |
+| `POST`, `GET /opportunities/{id}/interviews` | Start an interview; past interviews |
+| `GET /interviews/{id}`, `POST .../answer`, `.../continue`, `.../run`, `.../complete`, `GET .../evaluation` | Take an interview, try a program on the examples, read the report |
+| `GET /competencies/{id}/evidence`, `GET /analytics` | The evidence behind an estimate; progress over all jobs |
+| `POST`, `GET /projects`; `PUT`, `DELETE /projects/{id}`; `POST /projects/{id}/document` | Projects for the project interview |
+
+| Setting | Default | Where |
+|---|---|---|
+| `EDUGRAPH_PLACEMENT_AI_URL` | `http://localhost:8000/api/placement` | Backend |
+| `EDUGRAPH_PLACEMENT_AI_TIMEOUT` | `90s` | Backend |
+| `CODE_SANDBOX_ENABLED`, `CODE_SANDBOX_IMAGE` | `true`, `edugraph-sandbox:1` | AI service |
+| `CODE_SANDBOX_MEMORY_MB`, `CODE_SANDBOX_PARALLEL` | `320`, `2` | AI service |
+| `JD_SEMANTIC_MIN`, `CONCEPT_MAPPING_MIN` | `0.70`, `0.80` | AI service |
+| `RUBRIC_MET_MIN`, `RUBRIC_PARTIAL_MIN`, `RUBRIC_IMPLIED_MIN` | `0.76`, `0.70`, `0.90` | AI service |
+| `PLACEMENT_LLM_TIMEOUT` | `20` (seconds) | AI service |
+
+[V4__placement_intelligence.sql](backend/src/main/resources/db/migration/V4__placement_intelligence.sql) documents the tables, which Hibernate creates when the backend starts. How it works and where its limits are: [Placement Intelligence](docs/architecture/placement-intelligence.md).
+
+### Role drills
+
+Open **Interview Prep** in the sidebar and choose **Role drills**.
 
 1. **Pick a role** (Backend Developer, DSA-Focused SDE-1, DevOps / Systems Engineer, Data Engineer, Frontend / Full-Stack Engineer) and, if you like, a target company.
 2. **Analyze Readiness.** Each tested concept counts `0.70 x mastery + 0.30 x recall`. A must-have domain below its floor is flagged as a knockout. Domains without uploaded material are left out of the score instead of counting as 0%, and the share of the role that your notes cover is shown separately.

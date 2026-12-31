@@ -150,6 +150,7 @@ public final class PreparationPlanner {
             if (i < knowledge.size()) steps.add(knowledge.get(i));
             if (i < practice.size()) steps.add(practice.get(i));
         }
+        steps.addAll(later);
         return steps;
     }
 

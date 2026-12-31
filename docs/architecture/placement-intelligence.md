@@ -1,7 +1,7 @@
 # Placement Intelligence 2.0
 
 How EduGraph prepares a student for one particular job. This document holds the assessment of what existed, the
-decisions that follow from it, and the roadmap.
+decisions that follow from it, how it was built, and its limits.
 
 ## 1. Assessment of the previous Placement Prep
 
@@ -68,7 +68,7 @@ JD text ──► job_description_service ──► requirements (quote, locatio
 graph concepts ──► competency_mapping_service ──► competencies ──► RequirementPrioritizer (rules with reasons)
                                                                          │
       BKT/FSRS, misconceptions ─┐                                        ▼
-      interview evidence ───────┴──► CompetencyEstimator ──► ReadinessService ──► PreparationPlanner
+      interview evidence ───────┴──► CompetencyEstimator ──► ReadinessPolicy ───► PreparationPlanner
                                           ▲                                         │
 InterviewConductor ◄─► AdaptiveInterviewService ──► evidence, BKT, misconceptions   │
         ▲                    │                                                      │
@@ -79,14 +79,18 @@ InterviewConductor ◄─► AdaptiveInterviewService ──► evidence, BKT, m
 
 ### From an answer to the next question
 
-`InterviewConductor.decide` looks at the thread (a primary question with its follow-ups) in this order:
+`InterviewConductor.decide` applies these rules in order. A *thread* is a primary question with its follow-ups, and
+`ThreadOutcome` is what the whole thread showed.
 
 1. The time or the question limit is reached: finish.
-2. The answer contradicts the reference: ask for a counterexample, once per thread.
-3. An essential criterion is open and was not probed yet: probe it.
-4. The student could not add anything in two answers in a row: leave the topic.
-5. The thread was strong: the same competency one level harder, or in another kind of task.
-6. The competency has enough evidence, or there is no further question: next competency, then finish.
+2. The student added nothing in two answers in a row, or the thread has three follow-ups: leave the question.
+3. A statement contradicts the reference: ask for a counterexample, once per thread.
+4. An essential criterion was touched on but unclear: ask to clarify it. Each criterion is probed once.
+5. An essential criterion is missing: probe it.
+6. The first answer was complete: one question that goes deeper.
+7. Next task. A strong thread leads to the same subject one level harder, once. Otherwise the subject asked about least
+   comes next, the most important first. After a weak thread, the subject returns one level easier.
+8. Every subject was asked about three times (six if there is only one), or there is no further task: finish.
 
 ### How evidence counts
 
@@ -95,25 +99,70 @@ InterviewConductor ◄─► AdaptiveInterviewService ──► evidence, BKT, m
 - A success at a hard level says more than one at an easy level; a failure at a hard level says less.
 - Old evidence loses weight. Confidence depends on the amount of evidence, not on the result.
 - Something demonstrated for one job counts for another only through that job's own requirements.
+- BKT and FSRS are updated once per thread, by the first answer alone, through `CognitiveStateService`.
+
+### Readiness
+
+| State | One competency | The job |
+|---|---|---|
+| `INSUFFICIENT_EVIDENCE` | Weight of the evidence below 1.5 | Fewer than half of the requirements were assessed |
+| `DEVELOPING` | Ability below 0.65, or not shown at the level of the job | Anything in between |
+| `DEMONSTRATED` | Ability from 0.65, shown at that level | At least 80% of the requirements, and all critical ones |
+| `CONSISTENTLY_DEMONSTRATED` | Ability from 0.75, evidence from 3.5, on two days or more | Every requirement, consistently |
+
+The numbers are judgement calls, not values fitted to interview results. `EvidencePolicy` and `ReadinessPolicy` are the
+only places that hold them.
+
+### The plan
+
+`PreparationPlanner` (pure Java) turns what is missing into activities. Each one names the competency, the reason, the
+evidence behind it and what it will show. The type follows from the gap: a contradiction leads to a misconception to
+correct, fading recall to a revision, missing debugging evidence to a debugging task. The first step of every competency
+of a tier comes before the second step of any. `StudyPlanScheduler`, which already plans study goals, spreads them over
+the days until the interview.
+
+`PreparationPlanService` renews the plan after each interview. Activities that stay relevant keep their identity, and
+each change is written to a log that the student can read.
+
+### Parallel requests
+
+Everything that counts evidence takes the student's advisory lock through `StudentLock`, which then clears the
+persistence context, so that decisions use what the previous request has written. Calls to the AI service happen outside
+transactions. Unique constraints are the second line of defence.
+
+### Access
+
+All endpoints are under `/api/placement`. The student comes from the token or, in demo mode, from `X-User-Id`. An
+opportunity, interview, activity or project of another student is answered with 403. Reading a job page from a URL is
+limited to public addresses, in size and in time.
 
 ## 4. Code execution
 
 Code of students runs only in a container: no network, read-only root, no capabilities, an unprivileged user, and limits
 for memory, processes, CPU and time. Hidden tests stay in the AI service; the container receives inputs, never expected
-outputs. Without Docker or the image, the answer says "not executed" and correctness stays unverified.
+outputs. Every reference solution is run against its own hidden tests in the test suite. Without Docker or the image, the answer says "not executed" and correctness stays unverified.
 
 ```bash
 docker build -t edugraph-sandbox:1 ai-service/sandbox
 ```
 
-## 5. Roadmap
+## 5. Tests
 
-1. Audit and design (this document)
-2. JD intelligence: opportunities, extraction, classification, mapping, prioritisation
-3. Competency model: dimensions, evidence, estimates, confidence
-4. Adaptive interviews: conductor, follow-ups, difficulty, stopping
-5. Task-specific evaluation, sandbox
-6. Preparation planner
-7. Readiness per opportunity
-8. Workspace in the frontend, Student Hub
-9. Tests, regression, live run
+| Suite | What it covers |
+|---|---|
+| `placement/**` in the backend | Conductor, evidence, readiness, planner, services, ownership; no services needed |
+| `PlacementE2EIT` | The journey from job description to adapted plan, real program execution, parallel requests, deletion |
+| `test_placement.py`, `test_code_sandbox.py` | Extraction, mapping, tasks, evaluation with the real models; isolation of the sandbox |
+| `frontend/tests/placement.test.ts` | Labels and helpers of the workspace |
+
+## 6. Known limits
+
+- The reference notes and the coding and debugging problems are a reviewed but finite set. When there is no new task for
+  a competency, the interview says so and moves on.
+- The rubric compares meaning sentence by sentence. A right answer in unusual words can be missed; the student then gets
+  a follow-up, and the criterion counts as not shown, not as wrong.
+- The score of a design, project or behavioural answer says which expected elements were found, not how good they are.
+- With Ollama, questions are worded better and requirements are found in more free-form descriptions. These paths are
+  covered by tests with a stand-in for the model only.
+- Solutions can be written in Python, Java or C++. The debugging programs are in the languages of the reviewed set.
+- Deleting an opportunity also deletes its interviews and the evidence from them.
