@@ -487,7 +487,7 @@ public class InterviewPrepService {
 
     /** High-yield last-minute revision sheet grounded in the learner's role gaps and uploaded notes. */
     public Map<String, Object> getRoleCheatSheet(String userId, String roleId) {
-        RoleProfile role = roleRegistry.get(roleId);
+        RoleProfile role = roles.get(roleId);
         RoleReadiness readiness = getReadiness(userId, roleId, null);
 
         List<String> gapIds = readiness.gaps().stream()
@@ -535,8 +535,8 @@ public class InterviewPrepService {
                 item.put("conceptId", cid);
                 item.put("conceptName", cname);
                 item.put("domain", r.get("domain"));
-                item.put("masteryPct", g != null ? g.masteryPct() : 20);
-                item.put("reason", g != null ? g.reason() : "High-yield role topic");
+                item.put("masteryPct", g != null ? g.masteryPct() : null);
+                item.put("reason", g != null ? g.priorityReason() : "High-yield role topic");
                 item.put("keyTakeaway", takeaway);
                 item.put("sourceTitle", topChunk != null ? topChunk.get("title") : null);
                 item.put("sourcePage", topChunk != null ? topChunk.get("page") : null);

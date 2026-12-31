@@ -45,6 +45,8 @@ public class AiServiceClient {
     private final RestTemplate feynmanTemplate;
     private final String interviewUrl;
     private final RestTemplate interviewTemplate;
+    private final String placementUrl;
+    private final RestTemplate placementTemplate;
 
     public AiServiceClient() {
         this("http://localhost:8000/api/nlp/feynman-evaluate", Duration.ofSeconds(30));
@@ -54,17 +56,25 @@ public class AiServiceClient {
         this(feynmanUrl, feynmanTimeout, "http://localhost:8000/api/interview", Duration.ofSeconds(60));
     }
 
+    public AiServiceClient(String feynmanUrl, Duration feynmanTimeout, String interviewUrl, Duration interviewTimeout) {
+        this(feynmanUrl, feynmanTimeout, interviewUrl, interviewTimeout, "http://localhost:8000/api/placement", Duration.ofSeconds(90));
+    }
+
     @Autowired
     public AiServiceClient(
             @Value("${edugraph.feynman.ai-url:http://localhost:8000/api/nlp/feynman-evaluate}") String feynmanUrl,
             @Value("${edugraph.feynman.ai-timeout:30s}") Duration feynmanTimeout,
             @Value("${edugraph.interview.ai-url:http://localhost:8000/api/interview}") String interviewUrl,
-            @Value("${edugraph.interview.ai-timeout:60s}") Duration interviewTimeout) {
+            @Value("${edugraph.interview.ai-timeout:60s}") Duration interviewTimeout,
+            @Value("${edugraph.placement.ai-url:http://localhost:8000/api/placement}") String placementUrl,
+            @Value("${edugraph.placement.ai-timeout:90s}") Duration placementTimeout) {
         this.restTemplate = new RestTemplate();
         this.feynmanUrl = feynmanUrl;
         this.feynmanTemplate = withTimeout(feynmanTimeout);
         this.interviewUrl = interviewUrl;
         this.interviewTemplate = withTimeout(interviewTimeout);
+        this.placementUrl = placementUrl;
+        this.placementTemplate = withTimeout(placementTimeout);
     }
 
     private static RestTemplate withTimeout(Duration readTimeout) {
@@ -107,6 +117,15 @@ public class AiServiceClient {
     /** Grades an interview answer. Fails like {@link #evaluateFeynman}, and never logs the answer either. */
     public InterviewEvaluation evaluateInterviewAnswer(Map<String, Object> request) {
         return ask(interviewTemplate, interviewUrl + "/evaluate-answer", request, InterviewEvaluation.class, "answer checker");
+    }
+
+    /**
+     * Calls the placement endpoints of the AI service. Fails like {@link #evaluateFeynman}, and never logs what is sent.
+     *
+     * @param who names the part of the AI service in messages for the student
+     */
+    public <T> T placement(String path, Map<String, Object> request, Class<T> answer, String who) {
+        return ask(placementTemplate, placementUrl + path, request, answer, who);
     }
 
     private static <T> T ask(RestTemplate template, String url, Map<String, Object> request, Class<T> answer, String who) {

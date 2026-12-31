@@ -178,7 +178,9 @@ def _fallback_questions(concept: str, domain: str, role: str, slots: Sequence[st
         lead_fact = facts[chosen[0]].text if chosen else ""
 
         contextual = _contextual_prompt(concept, role, difficulty, lead_fact, coding)
-        templates = ((contextual,),) + ((_CODING_TEMPLATE,) if coding else ()) + _TEMPLATES[difficulty]
+        templates = ((_CODING_TEMPLATE,) if coding else ()) + _TEMPLATES[difficulty]
+        # A screening starts with the plain question; the other kinds are better asked in a context.
+        templates = (templates[0], contextual, *templates[1:]) if difficulty == BASIC else (contextual, *templates)
         prompts = [(t if t is contextual else t.format(concept=concept, role=role), coding) for t in templates]
         fresh = [p for p in prompts if p[0].lower() not in exclude]
         if not fresh:

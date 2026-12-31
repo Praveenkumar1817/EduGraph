@@ -22,6 +22,13 @@ public interface InterviewAttemptRepository extends JpaRepository<InterviewAttem
             """)
     boolean alreadyCounted(String userId, String conceptId, String answer);
 
+    /** Concept, difficulty, score and time of every answer that counted for the knowledge model. */
+    @Query("""
+            SELECT q.conceptId, q.difficulty, a.rubricScore, a.submittedAt FROM InterviewAttempt a JOIN InterviewQuestion q ON q.id = a.questionId
+            WHERE a.userId = :userId AND a.bktCounted
+            """)
+    List<Object[]> findCounted(String userId);
+
     /** Pairs of session and question, one for each question with an attempt. */
     @Query("SELECT DISTINCT a.sessionId, a.questionId FROM InterviewAttempt a WHERE a.sessionId IN :sessionIds")
     List<Object[]> findAnswered(Collection<UUID> sessionIds);

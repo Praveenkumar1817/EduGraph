@@ -14,22 +14,22 @@ import java.util.List;
  * </ul>
  * Input order (prerequisites first) is always preserved and no day exceeds the budget.
  */
-final class StudyPlanScheduler {
+public final class StudyPlanScheduler {
 
-    static final int UNSCHEDULED_DAY = 0;
+    public static final int UNSCHEDULED_DAY = 0;
 
     /** Splitting never produces a study block shorter than this. */
     private static final int MIN_BLOCK_MINUTES = 5;
 
-    record StudyBlock(int conceptIndex, int part, int partCount, int day, int minutes) {
-        boolean scheduled() {
+    public record StudyBlock(int conceptIndex, int part, int partCount, int day, int minutes) {
+        public boolean scheduled() {
             return day != UNSCHEDULED_DAY;
         }
     }
 
     private StudyPlanScheduler() {}
 
-    static List<StudyBlock> schedule(List<Integer> durations, int days, int dailyBudget) {
+    public static List<StudyBlock> schedule(List<Integer> durations, int days, int dailyBudget) {
         if (days < 1 || dailyBudget < 2 * MIN_BLOCK_MINUTES) {
             throw new IllegalArgumentException("Need at least 1 day and " + 2 * MIN_BLOCK_MINUTES + " minutes per day");
         }

@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 public interface FeynmanAttemptRepository extends JpaRepository<FeynmanAttempt, String> {
+    java.util.List<FeynmanAttempt> findByUserIdAndCountedTrue(String userId);
     boolean existsBySessionIdAndCountedTrue(String sessionId);
     boolean existsByUserIdAndConceptIdAndExplanationHashAndCountedTrue(String userId, String conceptId, String explanationHash);
 

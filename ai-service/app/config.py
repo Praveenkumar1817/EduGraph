@@ -38,3 +38,21 @@ INTERVIEW_POINT_SIMILARITY_MIN = float(os.getenv("INTERVIEW_POINT_SIMILARITY_MIN
 # How long a running Ollama may take. An absent one never makes a request wait.
 INTERVIEW_QUESTIONS_TIMEOUT = float(os.getenv("INTERVIEW_QUESTIONS_TIMEOUT", "20"))
 INTERVIEW_COACHING_TIMEOUT = float(os.getenv("INTERVIEW_COACHING_TIMEOUT", "8"))
+
+# Code written by students runs only in a container of this image (see sandbox/Dockerfile). Nothing is ever pulled or
+# built on request; without Docker or the image, answers say that the code was not executed.
+CODE_SANDBOX_ENABLED = os.getenv("CODE_SANDBOX_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+CODE_SANDBOX_IMAGE = os.getenv("CODE_SANDBOX_IMAGE", "edugraph-sandbox:1")
+CODE_SANDBOX_MEMORY_MB = int(os.getenv("CODE_SANDBOX_MEMORY_MB", "320"))
+CODE_SANDBOX_PARALLEL = int(os.getenv("CODE_SANDBOX_PARALLEL", "2"))
+
+# Placement: how close a sentence has to be to a job requirement's competency to count as a (weak) hint at it.
+JD_SEMANTIC_MIN = float(os.getenv("JD_SEMANTIC_MIN", "0.70"))
+# How close a competency and a concept of the graph have to be when their names do not match.
+CONCEPT_MAPPING_MIN = float(os.getenv("CONCEPT_MAPPING_MIN", "0.80"))
+# How close a sentence of an answer has to be to an example of a criterion to address it, or to touch on it.
+RUBRIC_MET_MIN = float(os.getenv("RUBRIC_MET_MIN", "0.76"))
+RUBRIC_PARTIAL_MIN = float(os.getenv("RUBRIC_PARTIAL_MIN", "0.70"))
+# From RUBRIC_PARTIAL_MIN on, a sentence also meets a criterion if one of the two implies the other this clearly.
+RUBRIC_IMPLIED_MIN = float(os.getenv("RUBRIC_IMPLIED_MIN", "0.90"))
+PLACEMENT_LLM_TIMEOUT = float(os.getenv("PLACEMENT_LLM_TIMEOUT", "20"))

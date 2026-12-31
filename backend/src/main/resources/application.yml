@@ -34,7 +34,7 @@ edugraph:
   auth:
     # Demo mode accepts self-declared X-User-Id / X-User-Role headers and falls back to default-user.
     # Turn it off to require a signed Bearer token on /api/governance/**, /api/intelligence/**,
-    # /api/interview/** and /api/learning/**. Without this setting demo mode is off.
+    # /api/interview/**, /api/placement/** and /api/learning/**. Without this setting demo mode is off.
     demo-mode: ${EDUGRAPH_AUTH_DEMO_MODE:true}
     token-secret: ${EDUGRAPH_AUTH_TOKEN_SECRET:}
     token-ttl: ${EDUGRAPH_AUTH_TOKEN_TTL:12h}
@@ -49,6 +49,10 @@ edugraph:
     ai-url: ${EDUGRAPH_INTERVIEW_AI_URL:http://localhost:8000/api/interview}
     # Has to leave a running Ollama the time that the AI service gives it (INTERVIEW_QUESTIONS_TIMEOUT, 20 s).
     ai-timeout: ${EDUGRAPH_INTERVIEW_AI_TIMEOUT:60s}
+  placement:
+    ai-url: ${EDUGRAPH_PLACEMENT_AI_URL:http://localhost:8000/api/placement}
+    # An answer with a program is compiled and run against every test before the reply comes.
+    ai-timeout: ${EDUGRAPH_PLACEMENT_AI_TIMEOUT:90s}
 
 management:
   endpoints:

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import axios from 'axios';
 import GroundedAnswer from '../components/GroundedAnswer';
 import LearningOutlook from '../components/LearningOutlook';
+import PlacementNextStep from '../components/placement/PlacementNextStep';
 import { HeaderActions } from '../components/shell';
 import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, RadialRing, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
 import { navItem, segment, segmentGroup } from '../components/ui';
@@ -522,6 +523,8 @@ export default function StudentHub() {
             )}
           </div>
         </section>
+
+        <PlacementNextStep />
 
         {/* Secondary telemetry: Recommended next actions & topic readiness */}
         <div className="grid items-start gap-6 lg:grid-cols-12">
