@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.config import EMBEDDING_DIMENSION, EMBEDDING_MODEL
+from app.services.chunking import SAME_SUBJECT
 from app.services.embedding_service import embedding_service
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ class SemanticChunkRequest(BaseModel):
     text: str = Field(..., min_length=1)
     min_words: int = 60
     max_words: int = 280
-    similarity_threshold: float = 0.45
+    similarity_threshold: float = SAME_SUBJECT
 
 
 class SemanticChunkResponse(BaseModel):

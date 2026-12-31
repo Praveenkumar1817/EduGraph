@@ -161,8 +161,7 @@ public class AiServiceClient {
         Map<String, Object> requestBody = Map.of(
                 "text", text,
                 "min_words", 60,
-                "max_words", 280,
-                "similarity_threshold", 0.45
+                "max_words", 280
         );
         HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
 

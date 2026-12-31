@@ -1,6 +1,7 @@
 package com.project.knowledgegraph.analysis.controller;
 
 import com.project.knowledgegraph.analysis.service.KnowledgeAnalysisService;
+import com.project.knowledgegraph.concept.service.PrerequisiteLinker;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,9 +13,11 @@ import java.util.Map;
 public class KnowledgeAnalysisController {
 
     private final KnowledgeAnalysisService analysisService;
+    private final PrerequisiteLinker prerequisiteLinker;
 
-    public KnowledgeAnalysisController(KnowledgeAnalysisService analysisService) {
+    public KnowledgeAnalysisController(KnowledgeAnalysisService analysisService, PrerequisiteLinker prerequisiteLinker) {
         this.analysisService = analysisService;
+        this.prerequisiteLinker = prerequisiteLinker;
     }
 
     @GetMapping("/overview")
@@ -79,6 +82,8 @@ public class KnowledgeAnalysisController {
     public ResponseEntity<Void> promoteConcept(@PathVariable String id, @RequestBody(required = false) Map<String, String> payload) {
         String domain = payload != null ? payload.get("domain") : null;
         analysisService.promoteCandidate(id, domain);
+        // Its material was uploaded before it was a concept of the graph
+        prerequisiteLinker.learnAbout(id);
         return ResponseEntity.ok().build();
     }
 

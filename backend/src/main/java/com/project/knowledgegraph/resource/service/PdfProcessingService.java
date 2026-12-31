@@ -7,14 +7,8 @@ import com.project.knowledgegraph.section.domain.Section;
 import com.project.knowledgegraph.section.repository.SectionRepository;
 import com.project.knowledgegraph.chunk.domain.Chunk;
 import com.project.knowledgegraph.chunk.repository.ChunkRepository;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.text.PDFTextStripper;
-import org.apache.poi.xslf.usermodel.XMLSlideShow;
-import org.apache.poi.xslf.usermodel.XSLFShape;
-import org.apache.poi.xslf.usermodel.XSLFSlide;
-import org.apache.poi.xslf.usermodel.XSLFTextShape;
-import org.apache.poi.xwpf.extractor.XWPFWordExtractor;
-import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import com.project.knowledgegraph.chunk.service.ChunkTagger;
+import com.project.knowledgegraph.concept.service.PrerequisiteLinker;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -31,6 +24,8 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class PdfProcessingService {
@@ -38,10 +33,15 @@ public class PdfProcessingService {
     @Autowired private ResourceRepository resourceRepository;
     @Autowired private SectionRepository sectionRepository;
     @Autowired private ChunkRepository chunkRepository;
+    @Autowired private ChunkTagger chunkTagger;
+    @Autowired private PrerequisiteLinker prerequisiteLinker;
     @Autowired private AiServiceClient aiServiceClient;
     @Autowired private UploadJobService uploadJobService;
 
     private static final String UPLOAD_DIR = "uploads/";
+    /** Similarity of a keyword and its passage from which it is a subject of its own, not a word like "Friday" */
+    private static final double NEW_CONCEPT_MIN_COSINE = 0.74;
+    private static final Pattern SENTENCE_END = Pattern.compile("[.!?](?=\\s|$)");
 
     public Resource processPdf(MultipartFile file, String title, String description, String difficulty, String topic) throws IOException {
         Path uploadPath = Paths.get(System.getProperty("user.dir"), UPLOAD_DIR).toAbsolutePath().normalize();
@@ -79,7 +79,7 @@ public class PdfProcessingService {
 
         try {
             if (jobId != null) uploadJobService.updateProgress(jobId, "Extracting text...", 0, 0);
-            List<String> pages = extractPages(filePath, ext);
+            List<String> pages = DocumentText.pages(filePath, ext);
             createSectionAndIndexPages(resource, "Document Body", pages, jobId);
         } catch (Exception e) {
             e.printStackTrace();
@@ -119,9 +119,8 @@ public class PdfProcessingService {
                 .get();
 
         String pageTitle = doc.title();
-        doc.select("script, style, nav, footer, header, aside, noscript").remove();
-        String text = doc.body() != null ? doc.body().text() : doc.text();
-        if (text == null || text.trim().isEmpty()) {
+        String text = WebPageText.of(doc);
+        if (text.isEmpty()) {
             throw new IOException("No readable text content found at URL.");
         }
 
@@ -198,6 +197,14 @@ public class PdfProcessingService {
             }
             chunkGlobalIndex = chunkAndIndexPage(resource, section, pageText, idx + 1, chunkGlobalIndex, jobId, estimatedChunks);
         }
+
+        if (jobId != null) uploadJobService.updateProgress(jobId, "Looking for prerequisites...", chunkGlobalIndex - 1, chunkGlobalIndex - 1);
+        try {
+            prerequisiteLinker.learnFrom(resource.getId());
+        } catch (RuntimeException e) {
+            // The material itself is stored and usable
+            System.err.println("No prerequisites were read from " + resource.getId() + ": " + e.getMessage());
+        }
     }
 
     /**
@@ -221,6 +228,10 @@ public class PdfProcessingService {
                 }
             }
         }
+        // Running heads that differ only in their page number, such as "Chapter 4 | Page 12"
+        Map<String, Integer> edgeFreq = new HashMap<>();
+        for (String page : rawPages) edgeLines(page).forEach(line -> edgeFreq.merge(line, 1, Integer::sum));
+
         int repeatThreshold = Math.max(3, (int) Math.ceil(rawPages.size() * 0.35));
         String normTitle = resourceTitle != null
                 ? resourceTitle.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)
@@ -235,6 +246,8 @@ public class PdfProcessingService {
             // Join PDF end-of-line hyphenations (e.g., "transac-\ntions" -> "transactions")
             String dehyphenated = page.replaceAll("(?m)([a-zA-Z])-[\\r\\n]+([a-zA-Z])", "$1$2");
             StringBuilder sb = new StringBuilder();
+            Set<String> runningHeads = edgeLines(page);
+            runningHeads.removeIf(line -> edgeFreq.get(line) < repeatThreshold);
             for (String rawLine : dehyphenated.split("\\r?\\n")) {
                 String line = rawLine.trim();
                 if (line.isEmpty()) {
@@ -247,6 +260,9 @@ public class PdfProcessingService {
 
                 // Skip repeating headers/footers across pages
                 if (rawPages.size() >= 3 && linePageFreq.getOrDefault(norm, 0) >= repeatThreshold) {
+                    continue;
+                }
+                if (runningHeads.contains(withoutNumbers(norm))) {
                     continue;
                 }
                 // Skip exact repeating document title lines
@@ -280,7 +296,43 @@ public class PdfProcessingService {
             }
             cleanedPages.add(sb.toString().trim());
         }
-        return cleanedPages;
+        return joinSentencesAcrossPages(cleanedPages.stream().map(PdfProcessingService::unwrapLines).toList());
+    }
+
+    /** The first and last two lines of a page that hold a number, with the number left out. */
+    private static Set<String> edgeLines(String page) {
+        if (page == null) return new HashSet<>();
+        List<String> lines = page.lines().map(l -> l.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)).filter(l -> !l.isEmpty()).toList();
+        Set<String> edges = new HashSet<>();
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if ((i < 2 || i >= lines.size() - 2) && line.length() <= 90 && line.matches(".*\\d.*")) edges.add(withoutNumbers(line));
+        }
+        return edges;
+    }
+
+    private static String withoutNumbers(String line) {
+        return line.replaceAll("\\d+", "#");
+    }
+
+    /** Joins the lines of a paragraph that were only broken at the margin of the page. */
+    static String unwrapLines(String page) {
+        return page.replaceAll("(?m)(?<=^.{60,400}[^.!?:;\\s])\\n(?=[^\\s•●▪*+–-])(?!\\(?\\w{1,3}[.)] |(?:Q|A|Ans)\\s*:)", " ");
+    }
+
+    /** A sentence that runs on to the next page belongs to the page it starts on. */
+    static List<String> joinSentencesAcrossPages(List<String> pages) {
+        List<String> joined = new ArrayList<>(pages);
+        for (int i = 0; i + 1 < joined.size(); i++) {
+            String page = joined.get(i), next = joined.get(i + 1);
+            if (page.isEmpty() || !page.matches("(?s).*[\\p{L}\\p{N},]") || !next.matches("(?s)\\p{Ll}.*")) continue;
+            Matcher end = SENTENCE_END.matcher(next);
+            // Without an end in the first paragraph this is a list or a diagram, not a sentence
+            if (!end.find() || next.substring(0, end.end()).contains("\n\n")) continue;
+            joined.set(i, page + " " + next.substring(0, end.end()).trim());
+            joined.set(i + 1, next.substring(end.end()).trim());
+        }
+        return joined;
     }
 
     private String resolveFinalTopic(String resolvedTopic, String resourceId) {
@@ -289,51 +341,6 @@ public class PdfProcessingService {
         }
         String detected = resourceRepository.findDominantDomainForResource(resourceId);
         return (detected != null && !detected.isBlank()) ? detected : "General";
-    }
-
-    private List<String> extractPages(Path filePath, String ext) throws IOException {
-        List<String> pages = new ArrayList<>();
-        switch (ext) {
-            case "pdf":
-                try (PDDocument document = PDDocument.load(filePath.toFile())) {
-                    PDFTextStripper pdfStripper = new PDFTextStripper();
-                    int totalPages = document.getNumberOfPages();
-                    for (int page = 1; page <= totalPages; page++) {
-                        pdfStripper.setStartPage(page);
-                        pdfStripper.setEndPage(page);
-                        pages.add(pdfStripper.getText(document));
-                    }
-                }
-                break;
-            case "txt":
-            case "md":
-                pages.add(Files.readString(filePath, StandardCharsets.UTF_8));
-                break;
-            case "docx":
-                try (InputStream is = Files.newInputStream(filePath);
-                     XWPFDocument doc = new XWPFDocument(is);
-                     XWPFWordExtractor extractor = new XWPFWordExtractor(doc)) {
-                    pages.add(extractor.getText());
-                }
-                break;
-            case "pptx":
-                try (InputStream is = Files.newInputStream(filePath);
-                     XMLSlideShow ppt = new XMLSlideShow(is)) {
-                    for (XSLFSlide slide : ppt.getSlides()) {
-                        StringBuilder slideText = new StringBuilder();
-                        for (XSLFShape shape : slide.getShapes()) {
-                            if (shape instanceof XSLFTextShape textShape && textShape.getText() != null) {
-                                slideText.append(textShape.getText()).append("\n");
-                            }
-                        }
-                        pages.add(slideText.toString());
-                    }
-                }
-                break;
-            default:
-                throw new IOException("Unsupported file extension: " + ext);
-        }
-        return pages;
     }
 
     private int chunkAndIndexPage(Resource resource, Section section, String pageText, int pageNumber, int chunkGlobalIndex, String jobId, int estimatedChunks) {
@@ -369,16 +376,29 @@ public class PdfProcessingService {
             if (analysis != null) {
                 int matched = 0;
                 if (analysis.chunk_embedding != null) {
-                    matched = chunkRepository.linkChunkToConcepts(chunk.getId(), analysis.chunk_embedding);
+                    matched = chunkTagger.tag(chunk.getId());
                 }
                 if (matched == 0 && analysis.extracted_concepts != null) {
                     for (AiServiceClient.ConceptData cd : analysis.extracted_concepts) {
-                        chunkRepository.linkDynamicConcept(chunk.getId(), cd.name, cd.embedding);
+                        if (cosine(analysis.chunk_embedding, cd.embedding) >= NEW_CONCEPT_MIN_COSINE) {
+                            chunkRepository.linkDynamicConcept(chunk.getId(), cd.name, cd.embedding);
+                        }
                     }
                 }
             }
         }
         return chunkGlobalIndex;
+    }
+
+    static double cosine(List<Double> a, List<Double> b) {
+        if (a == null || b == null || a.size() != b.size()) return 0;
+        double dot = 0, normA = 0, normB = 0;
+        for (int i = 0; i < a.size(); i++) {
+            dot += a.get(i) * b.get(i);
+            normA += a.get(i) * a.get(i);
+            normB += b.get(i) * b.get(i);
+        }
+        return normA == 0 || normB == 0 ? 0 : dot / Math.sqrt(normA * normB);
     }
 
     private List<String> fallbackSentenceChunks(String text, int maxWords) {
