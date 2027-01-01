@@ -11,11 +11,13 @@ import com.project.knowledgegraph.placement.dto.InterviewTask.Grounding;
 import com.project.knowledgegraph.placement.dto.InterviewTask.Offer;
 import com.project.knowledgegraph.placement.dto.JobAnalysis;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -43,14 +45,48 @@ public class PlacementAi {
     public JobAnalysis analyse(String title, String description, List<Map<String, Object>> concepts) {
         JobAnalysis analysis = client.placement("/analyse-jd", Map.of("title", title, "description", description, "concepts", concepts), JobAnalysis.class, "job description reader");
         String text = plain(title + " " + description);
+        boolean sound = consistent(analysis, concepts)
+                && analysis.requirements().stream().allMatch(r -> r.classification() != null && r.text() != null && text.contains(plain(r.text())));
+        return require(sound, analysis, "job description reader");
+    }
+
+    private static boolean consistent(JobAnalysis analysis, List<Map<String, Object>> concepts) {
         Set<Object> known = concepts.stream().map(c -> c.get("id")).collect(Collectors.toSet());
-        boolean sound = analysis != null && analysis.requirements() != null && analysis.competencies() != null && !analysis.competencies().isEmpty() && analysis.targetLevel() != null
-                && analysis.requirements().stream().allMatch(r -> r.classification() != null && r.text() != null && text.contains(plain(r.text())))
+        return analysis != null && analysis.requirements() != null && analysis.competencies() != null && !analysis.competencies().isEmpty() && analysis.targetLevel() != null
                 && analysis.competencies().stream().map(JobAnalysis.Competency::id).distinct().count() == analysis.competencies().size()
                 && analysis.competencies().stream().allMatch(c -> c.id() != null && c.name() != null && c.classification() != null && c.dimensions() != null && !c.dimensions().isEmpty()
                         && c.modes() != null && !c.modes().isEmpty() && c.buildsOn() != null && c.concepts() != null && c.missingConcepts() != null
                         && c.concepts().stream().allMatch(k -> known.contains(k.conceptId())));
-        return require(sound, analysis, "job description reader");
+    }
+
+    /** What current postings for a role have in common. Every requirement names the posting that it is quoted from. */
+    public JobAnalysis analyseRole(String role, List<Map<String, Object>> concepts) {
+        JobAnalysis analysis = client.placement("/analyse-role", Map.of("role", role, "concepts", concepts), JobAnalysis.class, "research of roles");
+        boolean sound = consistent(analysis, concepts) && analysis.research() != null && analysis.research().postings() > 0 && analysis.research().examples() != null
+                && analysis.requirements().stream().allMatch(r -> r.classification() != null && r.text() != null && r.sourceName() != null && web(r.sourceUrl()))
+                && analysis.research().examples().stream().allMatch(p -> web(p.url()))
+                && analysis.competencies().stream().allMatch(c -> c.standing() || c.postings() != null && c.postings() <= analysis.research().postings());
+        return require(sound, analysis, "research of roles");
+    }
+
+    /** A text to read up on something. @param concept what it is about, in the words of the request */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record StudyPage(String concept, String title, String url, String description, String source, String licence, String text) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record StudyPages(List<StudyPage> pages) {}
+
+    /** @param exclude addresses of pages that are known already */
+    public List<StudyPage> studyPages(String name, List<String> concepts, Collection<String> exclude, int limit) {
+        StudyPages found = client.placement("/study-pages", Map.of("name", name, "concepts", concepts.stream().limit(40).toList(), "excludeUrls", exclude.stream().limit(200).toList(), "limit", limit),
+                StudyPages.class, "search for study material");
+        boolean sound = found != null && found.pages() != null && found.pages().stream().allMatch(p -> p.title() != null && web(p.url()) && p.source() != null && p.licence() != null
+                && p.text() != null && !p.text().isBlank() && p.concept() != null && (p.concept().equals(name) || concepts.contains(p.concept()) || name.contains(p.concept())));
+        return require(sound, found, "search for study material").pages();
+    }
+
+    private static boolean web(String address) {
+        return address != null && address.startsWith("https://");
     }
 
     /** @param chunks what was sent as material, by chunk id */

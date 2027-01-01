@@ -50,6 +50,7 @@ class PlacementControllerSecurityTest {
     @MockBean PreparationPlanService plans;
     @MockBean ProjectService projects;
     @MockBean PlacementAnalyticsService analytics;
+    @MockBean StudyMaterialService material;
 
     private MockHttpServletRequestBuilder as(String user, MockHttpServletRequestBuilder request) {
         return request.header("Authorization", "Bearer " + tokens.issue(user, Role.STUDENT));
@@ -61,7 +62,7 @@ class PlacementControllerSecurityTest {
 
     private static List<MockHttpServletRequestBuilder> everyEndpoint() {
         String job = API + "/opportunities/" + ID, interview = API + "/interviews/" + ID, project = API + "/projects/" + ID;
-        return List.of(get(API + "/opportunities"), json(post(API + "/opportunities"), "{}"), get(job), json(put(job), "{}"), delete(job), post(job + "/analyse"), get(job + "/requirements"),
+        return List.of(get(API + "/opportunities"), json(post(API + "/opportunities"), "{}"), get(job), json(put(job), "{}"), delete(job), post(job + "/analyse"), get(job + "/material"), post(job + "/material"), get(job + "/requirements"),
                 get(job + "/competencies"), get(job + "/readiness"), get(job + "/analytics"), get(job + "/plan"), post(job + "/plan/generate"), post(job + "/plan/study-goal"), json(post(job + "/interviews"), "{}"),
                 get(job + "/interviews"), get(interview), json(post(interview + "/answer"), "{}"), post(interview + "/continue"), json(post(interview + "/run"), "{}"), post(interview + "/complete"),
                 get(interview + "/evaluation"), post(API + "/activities/" + ID + "/complete"), get(API + "/competencies/java/evidence"), get(API + "/analytics"), get(API + "/projects"),
@@ -74,7 +75,7 @@ class PlacementControllerSecurityTest {
             mvc.perform(request).andExpect(status().isUnauthorized());
             mvc.perform(request.header("Authorization", "Bearer " + tokens.issue("prof", Role.FACULTY))).andExpect(status().isForbidden());
         }
-        verifyNoInteractions(opportunities, interviews, plans, projects, analytics);
+        verifyNoInteractions(opportunities, interviews, plans, projects, analytics, material);
     }
 
     @Test

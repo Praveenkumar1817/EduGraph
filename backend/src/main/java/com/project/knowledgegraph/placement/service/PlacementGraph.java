@@ -4,6 +4,7 @@ import com.project.knowledgegraph.intelligence.service.LearningMemoryService;
 import com.project.knowledgegraph.learning.dto.ConceptLearningState;
 import com.project.knowledgegraph.learning.service.CognitiveStateService;
 import com.project.knowledgegraph.placement.service.PreparationPlanner.ConceptInfo;
+import com.project.knowledgegraph.resource.service.ArticleImporter;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Component;
 
@@ -27,14 +28,24 @@ public class PlacementGraph {
         this.memoryService = memoryService;
     }
 
-    /** id, name and domain of every verified concept */
+    /** id, name and domain of every verified concept, and of those that study material was found for when a role was researched */
     public List<Map<String, Object>> verifiedConcepts() {
         return neo4jClient.query("""
                 MATCH (c:Concept)
-                WHERE coalesce(c.status, 'VERIFIED') = 'VERIFIED' AND trim(coalesce(c.name, '')) <> ''
+                WHERE (coalesce(c.status, 'VERIFIED') = 'VERIFIED' OR c.origin = $origin) AND trim(coalesce(c.name, '')) <> ''
                 RETURN c.id AS id, c.name AS name, coalesce(c.domain, 'General') AS domain
                 ORDER BY id LIMIT 2000
-                """).fetch().all().stream().map(r -> (Map<String, Object>) new HashMap<>(r)).toList();
+                """).bind(ArticleImporter.ORIGIN).to("origin").fetch().all().stream().map(r -> (Map<String, Object>) new HashMap<>(r)).toList();
+    }
+
+    /** The pages that were looked up on the web about these concepts: conceptId, resourceId, title, url, source and licence */
+    public List<Map<String, Object>> studyPages(Collection<String> conceptIds) {
+        if (conceptIds.isEmpty()) return List.of();
+        return neo4jClient.query("""
+                MATCH (r:Resource {origin: $origin})-[:ABOUT]->(c:Concept) WHERE c.id IN $ids
+                RETURN c.id AS conceptId, r.id AS resourceId, r.title AS title, r.url AS url, r.source AS source, r.licence AS licence
+                ORDER BY title
+                """).bind(ArticleImporter.ORIGIN).to("origin").bind(List.copyOf(conceptIds)).to("ids").fetch().all().stream().map(r -> (Map<String, Object>) new HashMap<>(r)).toList();
     }
 
     /** The given concepts and their direct prerequisites, with what is known about the student. */

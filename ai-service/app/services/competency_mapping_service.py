@@ -1,9 +1,9 @@
 """Connects competencies with the concepts that a knowledge graph already has. It never proposes new concepts."""
 import re
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from app import config
-from app.knowledge.competencies import BY_ID
+from app.knowledge.competencies import BY_ID, Competency
 from app.services.embedding_service import embedding_service
 
 NAME, SEMANTIC = "NAME", "SEMANTIC"
@@ -31,18 +31,18 @@ def _embed(texts: Sequence[str]) -> List[List[float]]:
     return [found[t] for t in texts]
 
 
-def map_competencies(ids: Sequence[str], concepts: Sequence[dict]) -> Dict[str, dict]:
+def map_competencies(ids: Sequence[str], concepts: Sequence[dict], extra: Optional[Dict[str, Competency]] = None) -> Dict[str, dict]:
     """For each competency its concepts, with how each was found, and what the graph has nothing about.
 
     Only names are compared: with their domain or description, unrelated concepts come closer than related ones.
-    A match by name is certain. One by meaning alone is marked as uncertain, and only looked for when names match nothing.
+    ``extra`` holds competencies that are not in the catalogue. A match by name is certain. One by meaning alone is marked as uncertain, and only looked for when names match nothing.
     """
     by_key: Dict[str, List[dict]] = {}
     for c in concepts:
         by_key.setdefault(_key(c["name"]), []).append(c)
     result = {}
     for competency_id in ids:
-        competency = BY_ID[competency_id]
+        competency = (extra or {}).get(competency_id) or BY_ID[competency_id]
         wanted = {_key(n): n for n in (competency.name, *competency.concepts, *(a.lstrip("=") for a in competency.aliases))}
         mapped = [{"conceptId": c["id"], "conceptName": c["name"], "domain": c.get("domain"), "method": NAME, "confidence": 1.0, "uncertain": False}
                   for key in wanted for c in by_key.get(key, [])]

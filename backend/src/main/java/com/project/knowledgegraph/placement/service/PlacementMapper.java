@@ -35,7 +35,7 @@ final class PlacementMapper {
 
     static PlacementViews.Requirements requirements(PlacementAnalysis a) {
         JobAnalysis r = a.getResult();
-        return new PlacementViews.Requirements(a.getVersion(), a.getCreatedAt(), r.targetLevel(), r.targetLevelReason(), r.experience(), r.extractor(), r.requirements());
+        return new PlacementViews.Requirements(a.getVersion(), a.getCreatedAt(), r.targetLevel(), r.targetLevelReason(), r.experience(), r.extractor(), r.requirements(), r.research());
     }
 
     static PlacementViews.Competency competency(Entry entry) {

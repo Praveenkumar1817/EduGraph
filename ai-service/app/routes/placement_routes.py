@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.knowledge.competencies import BY_ID, COMPETENCIES, as_dict
 from app.routes.interview_routes import Citation, OpenMisconception, SourceChunk
-from app.services import interview_task_service, job_description_service, task_evaluation_service
+from app.services import interview_task_service, job_description_service, open_sources, role_service, task_evaluation_service
 from app.services.code_sandbox import LANGUAGES, MAX_CODE_CHARS, sandbox
 from app.services.competency_mapping_service import map_competencies
 
@@ -35,6 +35,18 @@ class AnalyseRequest(BaseModel):
     title: str = Field(..., min_length=2, max_length=200)
     description: str = Field(..., min_length=1, max_length=job_description_service.MAX_CHARS)
     concepts: List[GraphConcept] = Field(default_factory=list, max_length=2000)
+
+
+class AnalyseRoleRequest(BaseModel):
+    role: str = Field(..., min_length=2, max_length=200)
+    concepts: List[GraphConcept] = Field(default_factory=list, max_length=2000)
+
+
+class StudyPagesRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    concepts: List[str] = Field(default_factory=list, max_length=40)
+    excludeUrls: List[str] = Field(default_factory=list, max_length=200)
+    limit: int = Field(1, ge=1, le=3)
 
 
 class TaskConcept(GraphConcept):
@@ -62,6 +74,7 @@ class Unresolved(BaseModel):
 class NextTaskRequest(BaseModel):
     mode: Mode
     competencyId: str = Field(..., max_length=64)
+    competencyName: Optional[str] = Field(None, max_length=200)
     difficulty: Level
     dimension: Optional[Dimension] = None
     concepts: List[TaskConcept] = Field(default_factory=list, max_length=8)
@@ -75,7 +88,7 @@ class NextTaskRequest(BaseModel):
     @field_validator("competencyId")
     @classmethod
     def _known(cls, value: str) -> str:
-        if value not in BY_ID:
+        if value not in BY_ID and not role_service.DISCOVERED_ID.fullmatch(value):
             raise ValueError("unknown competency")
         return value
 
@@ -181,6 +194,8 @@ def _answer(what: str, action):
         return action()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except open_sources.SourceUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     except Exception as exc:
         # The message could quote the student or the job description, so log only what kind of failure it was
         logger.error("%s failed: %s", what, type(exc).__name__)
@@ -205,11 +220,30 @@ def analyse(request: AnalyseRequest):
     return _answer("The analysis of the job description", action)
 
 
+@router.post("/analyse-role")
+def analyse_role(request: AnalyseRoleRequest):
+    """What current postings for a role ask for, in the same form as an analysed job description."""
+    def action():
+        result, extra = role_service.analyse(request.role)
+        mapped = map_competencies([c["id"] for c in result["competencies"]], [c.model_dump() for c in request.concepts], extra)
+        for c in result["competencies"]:
+            c.update(mapped[c["id"]])
+        return result
+    return _answer("The research of the role", action)
+
+
+@router.post("/study-pages")
+def study_pages(request: StudyPagesRequest):
+    """Texts from an open encyclopedia to read up on a skill, with their address and licence."""
+    return _answer("The search for study material", lambda: {"pages": role_service.study_pages(request.name, request.concepts, request.excludeUrls, request.limit)})
+
+
 @router.post("/tasks/next", response_model=NextTaskResponse)
 def next_task(request: NextTaskRequest):
     return _answer("The choice of a question", lambda: interview_task_service.next_task(
         request.mode, request.competencyId, request.difficulty, [c.plain() for c in request.concepts], request.excludeTasks, request.excludePrompts,
-        [u.model_dump() for u in request.unresolved], request.dimension, request.project.model_dump() if request.project else None, request.roleTitle, request.company))
+        [u.model_dump() for u in request.unresolved], request.dimension, request.project.model_dump() if request.project else None, request.roleTitle, request.company,
+        request.competencyName))
 
 
 @router.post("/tasks/follow-up", response_model=FollowUpResponse)

@@ -32,7 +32,7 @@ public class PlacementOpportunity {
     private String title;
 
     @Column(name = "job_description", nullable = false, columnDefinition = "TEXT")
-    private String jobDescription;
+    private String jobDescription = "";
 
     @Column(name = "job_url", length = 2000)
     private String jobUrl;
@@ -74,7 +74,7 @@ public class PlacementOpportunity {
     public void describe(String company, String title, String jobDescription, String jobUrl, String extraContext) {
         this.company = company;
         this.title = title;
-        this.jobDescription = jobDescription;
+        this.jobDescription = jobDescription == null ? "" : jobDescription;
         this.jobUrl = jobUrl;
         this.extraContext = extraContext;
         this.updatedAt = Instant.now();
@@ -91,7 +91,10 @@ public class PlacementOpportunity {
     public String getUserId() { return userId; }
     public String getCompany() { return company; }
     public String getTitle() { return title; }
-    public String getJobDescription() { return jobDescription; }
+    /** Null if the student prepares for a role in general, which is then researched in current postings */
+    public String getJobDescription() { return jobDescription.isEmpty() ? null : jobDescription; }
+
+    public boolean isForRole() { return jobDescription.isEmpty(); }
     public String getJobUrl() { return jobUrl; }
     public LocalDate getInterviewDate() { return interviewDate; }
     public int getDailyMinutes() { return dailyMinutes; }

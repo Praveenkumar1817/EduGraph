@@ -315,6 +315,7 @@ public class AdaptiveInterviewService {
                     "mode", interview.getMode(), "competencyId", o.competencyId(), "difficulty", o.level(), "concepts", concepts(interview.getMode(), entry, contents),
                     "excludeTasks", usedTasks, "excludePrompts", usedPrompts, "unresolved", unresolved(history, interview.getId(), o.competencyId()),
                     "roleTitle", profile.opportunity().getTitle()));
+            body.put("competencyName", entry.competency().name());
             if (o.dimension() != null) body.put("dimension", o.dimension());
             if (project != null) body.put("project", project);
             if (profile.opportunity().getCompany() != null) body.put("company", profile.opportunity().getCompany());

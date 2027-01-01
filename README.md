@@ -97,16 +97,16 @@ npm test                                     # needs Node.js 22.6 or later
 - **Teach-Back:** Explain a concept in your own words. Each sentence is compared with your uploaded material, with quotes, and mistakes are kept as misconceptions to revisit.
 - **Forecast and What-If:** On the graph page, move up to 14 days ahead to see what you will forget, or assume a concept is mastered to see what it unlocks. Neither changes your progress.
 
-- **Interview Prep:** Paste a job description, see what it asks for and what you have shown so far, follow a day-by-day plan, and practise in interviews that react to your answers. Code is really executed.
+- **Interview Prep:** Type any role, or paste a job description. See what it asks for, get texts to study, see what you have shown so far, follow a day-by-day plan, and practise in interviews that react to your answers. Code is really executed.
 - **Role Drills:** See how ready you are for a role, close the gaps in prerequisite order, and answer mock interview questions made from your own notes.
 
 How Teach-Back and the forecast work, their API and settings: [Feynman Teach-Back and Graph Simulator](docs/architecture/teach-back-and-simulator.md).
 
-### Prepare for a job
+### Prepare for a role or a job
 
 Open **Interview Prep** in the sidebar (`/interview`).
 
-1. **Add a job.** Paste the description or give its URL, with the interview date if you know it. The analysis lists the requirements with the sentence each one comes from, and says what is required, preferred or only hinted at.
+1. **Choose a role or add a job.** For a role, its name is enough, and there is no fixed list to choose from: current postings are read to find out what it needs, and texts are looked up for skills that the library has nothing about. For one job, paste the description or give its URL, with the interview date if you know it. The analysis lists the requirements with the sentence each one comes from, and says what is required, preferred or only hinted at.
 2. **Follow the plan.** Every activity says why it is there and what it will show. The plan changes after each interview.
 3. **Start an interview:** fundamentals, coding, debugging, system design, project or behavioural. The next question depends on your last answer. Unclear and missing points are followed up, strong answers lead to harder questions.
 4. **Read the report.** It shows what you demonstrated, with your own words as evidence, and what to work on. The next step also appears on the Student Hub.
@@ -123,8 +123,9 @@ Programs run in a container without network access and with tight limits. Withou
 
 | Endpoint, under `/api/placement` | Purpose |
 |---|---|
-| `POST`, `GET /opportunities`; `GET`, `PUT`, `DELETE /opportunities/{id}` | Jobs. Deleting one also deletes its interviews and their evidence |
+| `POST`, `GET /opportunities`; `GET`, `PUT`, `DELETE /opportunities/{id}` | Roles (`forRole: true`, only a title) and jobs. Deleting one also deletes its interviews and their evidence |
 | `POST /opportunities/{id}/analyse` | Analyse the description; `?force=true` repeats it |
+| `GET`, `POST /opportunities/{id}/material` | The study texts that were found; look for what is missing |
 | `GET /opportunities/{id}/requirements`, `/competencies`, `/readiness`, `/analytics` | What the job needs, and what you have shown |
 | `GET /opportunities/{id}/plan`, `POST .../plan/generate`, `POST .../plan/study-goal` | The plan; renew it; turn it into a study goal |
 | `POST /activities/{id}/complete` | Mark an activity as done |
@@ -142,6 +143,14 @@ Programs run in a container without network access and with tight limits. Withou
 | `JD_SEMANTIC_MIN`, `CONCEPT_MAPPING_MIN` | `0.70`, `0.80` | AI service |
 | `RUBRIC_MET_MIN`, `RUBRIC_PARTIAL_MIN`, `RUBRIC_IMPLIED_MIN` | `0.76`, `0.70`, `0.90` | AI service |
 | `PLACEMENT_LLM_TIMEOUT` | `20` (seconds) | AI service |
+| `OPEN_SOURCES_ENABLED` | `true`. With `false`, roles cannot be researched and no texts are looked up | AI service |
+| `OPEN_SOURCES_TIMEOUT` | `12` (seconds) | AI service |
+| `OPEN_SOURCES_TTL` | `86400` (seconds that an answer is kept in memory) | AI service |
+| `HIMALAYAS_API_KEY` | empty; the public search works without one | AI service |
+| `ROLE_SKILL_MARGIN_MIN` | `0.04` | AI service |
+| `STUDY_PAGE_MAX_WORDS` | `2500` | AI service |
+
+Researching a role needs internet access. Postings come from [Himalayas](https://himalayas.app), texts from [Wikipedia](https://en.wikipedia.org) (CC BY-SA 4.0). Only the names of the role and its skills are sent there, nothing about the student.
 
 [V4__placement_intelligence.sql](backend/src/main/resources/db/migration/V4__placement_intelligence.sql) documents the tables, which Hibernate creates when the backend starts. How it works and where its limits are: [Placement Intelligence](docs/architecture/placement-intelligence.md).
 

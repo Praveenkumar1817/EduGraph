@@ -66,7 +66,7 @@ export default function PlanPanel({ userId, jobId, busy, onStart, onChanged }: {
           </>
         }
       >
-        {days.length === 0 ? <EmptyState icon={CalendarDays} title="Nothing is planned">Everything this job requires has been shown consistently, or was just completed. An interview now and then keeps it that way.</EmptyState> : (
+        {days.length === 0 ? <EmptyState icon={CalendarDays} title="Nothing is planned">Everything that is required has been shown consistently, or was just completed. An interview now and then keeps it that way.</EmptyState> : (
           <div className="space-y-5">
             {days.map((d) => (
               <section key={d.day} aria-label={d.label}>

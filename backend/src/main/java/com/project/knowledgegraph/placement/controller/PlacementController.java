@@ -8,6 +8,7 @@ import com.project.knowledgegraph.placement.service.OpportunityService;
 import com.project.knowledgegraph.placement.service.PlacementAnalyticsService;
 import com.project.knowledgegraph.placement.service.PreparationPlanService;
 import com.project.knowledgegraph.placement.service.ProjectService;
+import com.project.knowledgegraph.placement.service.StudyMaterialService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -27,15 +28,17 @@ public class PlacementController {
     private final PreparationPlanService plans;
     private final ProjectService projects;
     private final PlacementAnalyticsService analytics;
+    private final StudyMaterialService material;
     private final CurrentUser currentUser;
 
     public PlacementController(OpportunityService opportunities, AdaptiveInterviewService interviews, PreparationPlanService plans, ProjectService projects,
-                               PlacementAnalyticsService analytics, CurrentUser currentUser) {
+                               PlacementAnalyticsService analytics, StudyMaterialService material, CurrentUser currentUser) {
         this.opportunities = opportunities;
         this.interviews = interviews;
         this.plans = plans;
         this.projects = projects;
         this.analytics = analytics;
+        this.material = material;
         this.currentUser = currentUser;
     }
 
@@ -70,7 +73,21 @@ public class PlacementController {
 
     @PostMapping("/opportunities/{id}/analyse")
     public OpportunityDetail analyse(@PathVariable UUID id, @RequestParam(defaultValue = "false") boolean force) {
-        return opportunities.analyse(currentUser.id(), id, force);
+        OpportunityDetail detail = opportunities.analyse(currentUser.id(), id, force);
+        material.startForRole(currentUser.id(), id);
+        return detail;
+    }
+
+    @GetMapping("/opportunities/{id}/material")
+    public StudyMaterial material(@PathVariable UUID id) {
+        return material.status(currentUser.id(), id);
+    }
+
+    /** Looks for texts on what the library has nothing about, in the background */
+    @PostMapping("/opportunities/{id}/material")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public StudyMaterial findMaterial(@PathVariable UUID id) {
+        return material.start(currentUser.id(), id);
     }
 
     @GetMapping("/opportunities/{id}/requirements")

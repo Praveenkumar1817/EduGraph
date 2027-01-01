@@ -108,7 +108,12 @@ public class OpportunityService {
                 description = o.getJobDescription();
             }
         }
-        if (description == null) throw new IllegalArgumentException("jobDescription or jobUrl is required");
+        if (Boolean.TRUE.equals(r.forRole())) {
+            if (r.jobDescription() != null && !r.jobDescription().isBlank() || r.jobUrl() != null && !r.jobUrl().isBlank()) throw new IllegalArgumentException("A role has no jobDescription and no jobUrl");
+            description = url = null;
+        } else if (description == null && !(r.forRole() == null && o.getTitle() != null && o.isForRole())) {
+            throw new IllegalArgumentException("jobDescription or jobUrl is required");
+        }
         if (r.interviewDate() != null && !r.interviewDate().equals(o.getInterviewDate()) && r.interviewDate().isBefore(LocalDate.now())) throw new IllegalArgumentException("interviewDate is in the past");
         o.describe(r.company() == null ? o.getCompany() : line(r.company(), 120, "company"), title, description, url,
                 r.extraContext() == null ? o.getExtraContext() : text(r.extraContext(), 5000, "extraContext"));
@@ -140,12 +145,18 @@ public class OpportunityService {
 
     /** Reads the description and makes a plan from it. An unchanged one is not analysed again, unless {@code force} asks for it, for example after new material was added. */
     public PlacementViews.OpportunityDetail analyse(String userId, UUID id, boolean force) {
+        return analyse(userId, id, force, null);
+    }
+
+    /** @param reason why the plan changes, or null for the usual one */
+    PlacementViews.OpportunityDetail analyse(String userId, UUID id, boolean force, String reason) {
         PlacementOpportunity opportunity = require(userId, id);
         String hash = sourceHash(opportunity);
         boolean current = analyses.findFirstByOpportunityIdOrderByVersionDesc(id).filter(a -> a.getSourceHash().equals(hash)).isPresent();
         if (current && !force) return detail(opportunity);
 
-        JobAnalysis result = ai.analyse(opportunity.getTitle(), opportunity.getJobDescription(), graph.verifiedConcepts());
+        JobAnalysis result = opportunity.isForRole() ? ai.analyseRole(opportunity.getTitle(), graph.verifiedConcepts())
+                : ai.analyse(opportunity.getTitle(), opportunity.getJobDescription(), graph.verifiedConcepts());
         PlacementAnalysis stored = transaction.execute(tx -> {
             lock.acquire(userId); // versions are counted one after the other
             Optional<PlacementAnalysis> last = analyses.findFirstByOpportunityIdOrderByVersionDesc(id);
@@ -153,7 +164,8 @@ public class OpportunityService {
             return analyses.save(new PlacementAnalysis(id, last.map(PlacementAnalysis::getVersion).orElse(0) + 1, hash, result));
         });
         log.info("Opportunity {} analysed: version {}, {} competencies", id, stored.getVersion(), result.competencies().size());
-        planService.refresh(opportunity, stored.getVersion() == 1 ? "First plan for this job" : "The job description was analysed again");
+        planService.refresh(opportunity, reason != null ? reason : stored.getVersion() == 1 ? opportunity.isForRole() ? "First plan for this role" : "First plan for this job"
+                : opportunity.isForRole() ? "The role was researched again" : "The job description was analysed again");
         return detail(opportunity);
     }
 
@@ -209,7 +221,7 @@ public class OpportunityService {
         return new PlacementViews.Opportunity(o.getId(), o.getCompany(), o.getTitle(), o.getInterviewDate(),
                 o.getInterviewDate() == null ? null : ChronoUnit.DAYS.between(LocalDate.now(), o.getInterviewDate()), o.getDailyMinutes(), o.getPreferredModes(), o.getStatus(), o.getCreatedAt(),
                 profile != null, profile == null ? null : PlacementMapper.readiness(profile.readiness()), next.isEmpty() ? null : next.get(0),
-                interviews.findFirstByOpportunityIdAndStatus(o.getId(), AdaptiveInterview.Status.ACTIVE).map(AdaptiveInterview::getId).orElse(null));
+                interviews.findFirstByOpportunityIdAndStatus(o.getId(), AdaptiveInterview.Status.ACTIVE).map(AdaptiveInterview::getId).orElse(null), o.isForRole());
     }
 
     static String line(String value, int max, String name) {

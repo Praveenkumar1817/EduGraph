@@ -1,6 +1,6 @@
 # Placement Intelligence 2.0
 
-How EduGraph prepares a student for one particular job. This document holds the assessment of what existed, the
+How EduGraph prepares a student for a role or for one particular job. This document holds the assessment of what existed, the
 decisions that follow from it, how it was built, and its limits.
 
 ## 1. Assessment of the previous Placement Prep
@@ -77,6 +77,28 @@ InterviewConductor ◄─► AdaptiveInterviewService ──► evidence, BKT, m
         └────────────────────┴─► code_sandbox             (Docker, no network) ◄────┘
 ```
 
+### From a role to a profile
+
+A student types a role. There is no list of roles and no hand-picked page; everything is looked up at that moment.
+
+1. **Postings.** `open_sources.postings` asks the public API of Himalayas. Titles have to fit the role, and a company
+   counts at most twice. With fewer than five postings the role is refused, and nothing is invented.
+2. **What they share.** The rules for job descriptions read each posting. What counts is in how many of them a skill is
+   asked for: half, or 30% as a requirement, makes it required; 25% implied; 15% a hint; below that it is left out.
+3. **Skills that the catalogue does not know.** `role_service` takes terms that are common here and rare in postings for
+   other jobs, looks them up on Wikipedia, and keeps those whose article is closer to something one can learn than to a
+   benefit, a degree or a place. Organizations, certificates and books are left out. Their ids start with `skill-`.
+4. **The same form as an analysed job.** So priorities, readiness, plan and interviews need no second path. Every
+   requirement keeps its sentence, the posting and the address.
+5. **Study texts.** `StudyMaterialService` looks in the background for up to eight skills without material.
+   `ArticleImporter` stores an article as a resource with its source and licence, through the same chunking, embeddings
+   and tagging as an upload. New concepts get the status `CANDIDATE` and wait for the faculty review. Then the role is
+   analysed again, and questions are made from the new passages.
+
+A job with a description skips steps 1 to 3, and its student can start step 5. The AI service only calls these two fixed hosts, one
+request at a time for Wikipedia, and keeps answers for a day. An address that a user gives is read by
+`PublicPageFetcher`, which refuses private networks. Only names of roles and skills leave the system.
+
 ### From an answer to the next question
 
 `InterviewConductor.decide` applies these rules in order. A *thread* is a primary question with its follow-ups, and
@@ -152,6 +174,7 @@ docker build -t edugraph-sandbox:1 ai-service/sandbox
 |---|---|
 | `placement/**` in the backend | Conductor, evidence, readiness, planner, services, ownership; no services needed |
 | `PlacementE2EIT` | The journey from job description to adapted plan, real program execution, parallel requests, deletion |
+| `test_roles.py` | Profiles of roles, discovered skills, study texts, failures of the sources; the web is a stand-in |
 | `test_placement.py`, `test_code_sandbox.py` | Extraction, mapping, tasks, evaluation with the real models; isolation of the sandbox |
 | `frontend/tests/placement.test.ts` | Labels and helpers of the workspace |
 
@@ -166,3 +189,10 @@ docker build -t edugraph-sandbox:1 ai-service/sandbox
   covered by tests with a stand-in for the model only.
 - Solutions can be written in Python, Java or C++. The debugging programs are in the languages of the reviewed set.
 - Deleting an opportunity also deletes its interviews and the evidence from them.
+- **Roles depend on two sources.** Himalayas lists mostly remote jobs, many in the US and Europe, so a local market can
+  differ. Roles that are rarely advertised there are refused; a pasted description still works.
+- Wikipedia explains a subject, but is no course. Some articles are general, and some skills have none. The questions
+  are made from the text; they are not questions that a company has asked.
+- A discovered skill is asked about in rounds on fundamentals only; there are no coding problems for it.
+- How far a search is, is kept in memory. After a restart an unfinished search has to be started again; texts that were
+  added stay.

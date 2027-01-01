@@ -2,14 +2,16 @@ import { useState, type FormEvent } from 'react';
 import axios from 'axios';
 import { CircleAlert } from 'lucide-react';
 import { Labeled, Modal, Notice, reasonOf, Spinner } from '../kit';
-import { navItem } from '../ui';
+import { navItem, segment, segmentGroup } from '../ui';
 import { isoDay, MODES, type InterviewMode, type OpportunityDetail } from '../../learning/placement';
 import { API } from './usePlacement';
 
-/** Describes a job, or changes one. A new or changed description is analysed right away. */
+/** Names a role, or describes one job. What is new or changed is analysed right away. */
 export default function OpportunityModal({ userId, job, onSaved, onClose }: {
   userId: string; job?: OpportunityDetail; onSaved: (job: OpportunityDetail) => void; onClose: () => void;
 }) {
+  const [created, setCreated] = useState<OpportunityDetail | null>(null);
+  const [forRole, setForRole] = useState(job?.opportunity.forRole ?? true);
   const [title, setTitle] = useState(job?.opportunity.title ?? '');
   const [company, setCompany] = useState(job?.opportunity.company ?? '');
   const [description, setDescription] = useState(job?.jobDescription ?? '');
@@ -28,14 +30,18 @@ export default function OpportunityModal({ userId, job, onSaved, onClose }: {
     setBusy('saving');
     setError(null);
     let saved: OpportunityDetail;
+    const known = created ?? job;
     try {
-      const body = { title, company, jobDescription: description.trim() || null, jobUrl: url, interviewDate: date || null, dailyMinutes: minutes, preferredModes: modes, extraContext: context };
-      ({ data: saved } = job
-        ? await axios.put<OpportunityDetail>(`${API}/opportunities/${job.opportunity.id}`, body, { headers })
+      const body = {
+        title, company, forRole, jobDescription: forRole ? null : description.trim() || null, jobUrl: forRole ? null : url,
+        interviewDate: date || null, dailyMinutes: minutes, preferredModes: modes, extraContext: context,
+      };
+      ({ data: saved } = known
+        ? await axios.put<OpportunityDetail>(`${API}/opportunities/${known.opportunity.id}`, body, { headers })
         : await axios.post<OpportunityDetail>(`${API}/opportunities`, body, { headers }));
     } catch (err) {
       console.error(err);
-      setError(reasonOf(err, 'The job could not be saved. Please try again.'));
+      setError(reasonOf(err, 'This could not be saved. Please try again.'));
       setBusy(null);
       return;
     }
@@ -44,29 +50,44 @@ export default function OpportunityModal({ userId, job, onSaved, onClose }: {
       try {
         ({ data: saved } = await axios.post<OpportunityDetail>(`${API}/opportunities/${saved.opportunity.id}/analyse`, null, { headers }));
       } catch (err) {
-        console.error(err); // the job is saved, and its page offers the analysis again
+        console.error(err);
+        const status = (err as { response?: { status?: number } }).response?.status;
+        if (forRole && status != null && status >= 400 && status < 500) { // for example no postings: another name for the role may help
+          if (!job) setCreated(saved);
+          setError(reasonOf(err, 'This role could not be researched. Try another name for it.'));
+          setBusy(null);
+          return;
+        }
+        // it is saved, and its page offers the analysis again
       }
     }
     onSaved(saved);
   };
 
+  const close = () => (created ? onSaved(created) : onClose());
+
   return (
-    <Modal wide title={job ? 'Change this job' : 'Add a job'} onClose={onClose}>
+    <Modal wide title={job ? (forRole ? 'Change this role' : 'Change this job') : 'What are you preparing for?'} onClose={close}>
       <form onSubmit={submit} className="space-y-4">
+        <div className={segmentGroup} role="group" aria-label="What you prepare for">
+          <button type="button" aria-pressed={forRole} onClick={() => setForRole(true)} className={segment(forRole)}>A role</button>
+          <button type="button" aria-pressed={!forRole} onClick={() => setForRole(false)} className={segment(!forRole)}>One job, with its description</button>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Labeled label="Job title"><input className="field" value={title} onChange={(e) => setTitle(e.target.value)} required minLength={2} maxLength={200} autoFocus placeholder="Backend Engineer" /></Labeled>
+          <Labeled label={forRole ? 'Role' : 'Job title'}><input className="field" value={title} onChange={(e) => setTitle(e.target.value)} required minLength={2} maxLength={200} autoFocus placeholder={forRole ? 'Any role, for example Cybersecurity Analyst' : 'Backend Engineer'} /></Labeled>
           <Labeled label="Company (optional)"><input className="field" value={company} onChange={(e) => setCompany(e.target.value)} maxLength={120} /></Labeled>
         </div>
-        <Labeled label="Job description">
+        {forRole && <p className="text-[13px] leading-relaxed text-ink-2">Current job postings for this role are read to find out what it needs, and texts are looked up for what your library does not cover. Only the names of the role and its skills are sent out, nothing about you.</p>}
+        {!forRole && <Labeled label="Job description">
           <textarea
             className="field resize-y !py-2.5 !leading-relaxed" rows={9} maxLength={30_000} value={description} onChange={(e) => setDescription(e.target.value)} required={!url.trim()}
             placeholder="Paste the whole text. What is required and what is only nice to have is read from it."
           />
-        </Labeled>
-        <Labeled label="Link to the posting (optional)">
+        </Labeled>}
+        {!forRole && <Labeled label="Link to the posting (optional)">
           <input className="field" type="url" value={url} onChange={(e) => setUrl(e.target.value)} maxLength={2000} placeholder="https://" />
           <span className="mt-1.5 block text-xs text-ink-3">Without a pasted text, the page is read once from this address.</span>
-        </Labeled>
+        </Labeled>}
         <div className="grid gap-4 sm:grid-cols-2">
           <Labeled label="Interview date (optional)"><input className="field" type="date" min={job ? undefined : isoDay(new Date())} value={date} onChange={(e) => setDate(e.target.value)} /></Labeled>
           <Labeled label="Time to prepare per day" value={`${minutes} min`}>
@@ -85,14 +106,14 @@ export default function OpportunityModal({ userId, job, onSaved, onClose }: {
             })}
           </div>
         </fieldset>
-        <Labeled label="Your notes about this job (optional)">
+        <Labeled label="Your notes (optional)">
           <textarea className="field resize-y !py-2.5" rows={2} maxLength={5000} value={context} onChange={(e) => setContext(e.target.value)} placeholder="For example what the recruiter said" />
         </Labeled>
         {error && <Notice tone="risk" icon={CircleAlert} role="alert">{error}</Notice>}
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost" onClick={onClose} disabled={busy !== null}>Cancel</button>
+          <button type="button" className="btn-ghost" onClick={close} disabled={busy !== null}>{created ? 'Keep it for later' : 'Cancel'}</button>
           <button type="submit" className="btn-primary" disabled={busy !== null}>
-            {busy && <Spinner />}{busy === 'analysing' ? 'Reading the description' : busy ? 'Saving' : job ? 'Save' : 'Save and analyse'}
+            {busy && <Spinner />}{busy === 'analysing' ? (forRole ? 'Reading current postings' : 'Reading the description') : busy ? 'Saving' : job ? 'Save' : forRole ? 'Find out what it needs' : 'Save and analyse'}
           </button>
         </div>
       </form>

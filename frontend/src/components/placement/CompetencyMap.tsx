@@ -76,12 +76,12 @@ function Details({ c, userId, names }: { c: Competency; userId: string; names: M
   );
 }
 
-/** What the job needs, the most important first, with what is known about each */
-export default function CompetencyMap({ competencies, userId }: { competencies: Competency[]; userId: string }) {
+/** What the role or job needs, the most important first, with what is known about each */
+export default function CompetencyMap({ competencies, userId, noun }: { competencies: Competency[]; userId: string; noun: 'role' | 'job' }) {
   const [open, setOpen] = useState<string | null>(null);
   const names = new Map(competencies.map((c) => [c.id, c.name]));
   return (
-    <Card title={<>What this job needs <Count>{competencies.length}</Count></>} hint="Mastery is what the knowledge model says about the concepts. What an interview showed is measured separately.">
+    <Card title={<>What this {noun} needs <Count>{competencies.length}</Count></>} hint="Mastery is what the knowledge model says about the concepts. What an interview showed is measured separately.">
       <ul className="space-y-2.5">
         {competencies.map((c) => (
           <li key={c.id} className="overflow-hidden rounded-lg border">

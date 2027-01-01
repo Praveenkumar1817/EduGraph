@@ -10,7 +10,7 @@ import OpportunityWorkspace from '../components/placement/OpportunityWorkspace';
 import ProjectsPanel from '../components/placement/ProjectsPanel';
 
 /**
- * Interview preparation: jobs with adaptive interviews, and the drills for a general role. The address says what is
+ * Interview preparation: roles and jobs with adaptive interviews, and quick drills. The address says what is
  * open, so that going back, reloading and older links to a role or a drill work.
  */
 function Workspace({ userId }: { userId: string }) {
@@ -38,8 +38,8 @@ function Workspace({ userId }: { userId: string }) {
     <>
       {!params.has('session') && (
         <div role="group" aria-label="Kind of preparation" className={segmentGroup}>
-          <button type="button" aria-pressed={!drills} onClick={() => setParams({})} className={segment(!drills)}>For a job</button>
-          <button type="button" aria-pressed={drills} onClick={() => setParams({ view: 'drills' })} className={segment(drills)}>Role drills</button>
+          <button type="button" aria-pressed={!drills} onClick={() => setParams({})} className={segment(!drills)}>Roles and jobs</button>
+          <button type="button" aria-pressed={drills} onClick={() => setParams({ view: 'drills' })} className={segment(drills)}>Quick drills</button>
         </div>
       )}
       {drills ? <RoleDrills userId={userId} /> : <OpportunityList userId={userId} onOpen={(id) => setParams({ job: id })} onProjects={openProjects} />}

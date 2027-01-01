@@ -25,19 +25,35 @@ export interface Opportunity {
   id: string; company: string | null; title: string; interviewDate: string | null; daysLeft: number | null; dailyMinutes: number;
   preferredModes: InterviewMode[]; status: 'ACTIVE' | 'ARCHIVED'; createdAt: string; analysed: boolean; readiness: Readiness | null;
   next: Activity | null; openInterviewId: string | null;
+  /** The title is a role that was researched, and not one job with a description */
+  forRole: boolean;
 }
 
 export interface Requirement {
   id: string; text: string; line: number; section: string; competencyId: string | null; classification: Classification; confidence: number;
   evidence: string | null; category: string;
+  /** For a role: the posting that says so */
+  sourceName: string | null; sourceUrl: string | null;
 }
+
+/** Where the profile of a role comes from. Null for the description of one job. */
+export interface Research {
+  role: string; source: string; sourceUrl: string; postings: number; limitation: string | null; examples: { title: string; company: string; url: string }[];
+}
+
+export interface StudyItem {
+  competencyId: string; competencyName: string; state: 'WAITING' | 'SEARCHING' | 'ADDED' | 'NOT_FOUND' | 'FAILED';
+  resourceId: string | null; title: string | null; url: string | null; source: string | null; licence: string | null;
+}
+export interface StudyMaterial { running: boolean; items: StudyItem[] }
 
 export interface Requirements {
   version: number; analysedAt: string; targetLevel: Level; targetLevelReason: string; extractor: string; requirements: Requirement[];
+  research: Research | null;
 }
 
 export interface OpportunityDetail {
-  opportunity: Opportunity; jobDescription: string; jobUrl: string | null; extraContext: string | null; linkedGoalId: string | null;
+  opportunity: Opportunity; jobDescription: string | null; jobUrl: string | null; extraContext: string | null; linkedGoalId: string | null;
   requirements: Requirements | null; stale: boolean; history: { version: number; createdAt: string; competencies: number; requirements: number }[];
 }
 
@@ -168,8 +184,8 @@ export const FOLLOW_UPS: Record<NonNullable<Turn['followUp']>, string> = { PROBE
 
 /** Where a question comes from. The reference notes are never presented as the student's own material. */
 export const GROUNDINGS: Record<Turn['grounding'], { label: string; title: string }> = {
-  MATERIAL: { label: 'Your material', title: 'Made from the passages of your own material' },
-  REFERENCE: { label: 'Reference notes', title: 'From the reference notes of EduGraph, because your material does not cover it' },
+  MATERIAL: { label: 'Study material', title: 'Made from passages of the study material' },
+  REFERENCE: { label: 'Reference notes', title: 'From the reference notes of EduGraph, because the study material does not cover it' },
   PROJECT: { label: 'Your project', title: 'About the project as you described it' },
 };
 
@@ -206,6 +222,29 @@ export function requirementRows(requirements: Requirement[]): { text: string; li
     rows.set(key, row);
   }
   return [...rows.values()].sort((a, b) => a.line - b.line);
+}
+
+export interface RoleRow { competencyId: string; quotes: { text: string; sourceName: string; sourceUrl: string }[] }
+
+/** What the postings for a role say, by skill, in the order of the analysis. The same sentence is quoted once. */
+export function roleRows(requirements: Requirement[]): RoleRow[] {
+  const rows = new Map<string, RoleRow>();
+  for (const r of requirements) {
+    if (!r.competencyId || !r.sourceName || !r.sourceUrl) continue;
+    const row = rows.get(r.competencyId) ?? { competencyId: r.competencyId, quotes: [] };
+    if (!row.quotes.some((q) => q.text === r.text)) row.quotes.push({ text: r.text, sourceName: r.sourceName, sourceUrl: r.sourceUrl });
+    rows.set(r.competencyId, row);
+  }
+  return [...rows.values()];
+}
+
+/** What to say about the search for study material */
+export function studyText({ running, items }: StudyMaterial): string {
+  const added = items.filter((i) => i.state === 'ADDED').length;
+  if (running) return `Looking for texts: ${items.filter((i) => i.state !== 'WAITING' && i.state !== 'SEARCHING').length} of ${items.length} skills done.`;
+  if (items.length === 0) return 'Nothing was looked up.';
+  if (added === items.length) return items.length === 1 ? 'A text for 1 skill.' : `A text for each of ${items.length} skills.`;
+  return `A text for ${added} of ${items.length} skills.`;
 }
 
 /** The plan by day. What is overdue comes first, what has no day last. */

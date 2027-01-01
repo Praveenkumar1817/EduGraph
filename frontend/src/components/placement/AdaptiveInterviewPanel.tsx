@@ -177,7 +177,7 @@ export default function AdaptiveInterviewPanel({ interview, userId, onChanged, o
   return (
     <div className={`mx-auto space-y-5 ${turn?.coding ? 'max-w-5xl' : 'max-w-3xl'}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <button type="button" onClick={onClose} title="The interview stays open, and its time goes on" className="btn-ghost btn-sm !px-2"><ArrowLeft className="h-4 w-4" /> Job</button>
+        <button type="button" onClick={onClose} title="The interview stays open, and its time goes on" className="btn-ghost btn-sm !px-2"><ArrowLeft className="h-4 w-4" /> Back</button>
         <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">{interview.modeLabel}</h2>
         <Timer deadline={interview.deadline} />
         <button type="button" onClick={() => setEnding(true)} className="btn-secondary btn-sm">End interview</button>

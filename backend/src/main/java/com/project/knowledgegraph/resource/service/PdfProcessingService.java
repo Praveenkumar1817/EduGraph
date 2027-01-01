@@ -9,7 +9,6 @@ import com.project.knowledgegraph.chunk.domain.Chunk;
 import com.project.knowledgegraph.chunk.repository.ChunkRepository;
 import com.project.knowledgegraph.chunk.service.ChunkTagger;
 import com.project.knowledgegraph.concept.service.PrerequisiteLinker;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -37,6 +36,7 @@ public class PdfProcessingService {
     @Autowired private PrerequisiteLinker prerequisiteLinker;
     @Autowired private AiServiceClient aiServiceClient;
     @Autowired private UploadJobService uploadJobService;
+    @Autowired private PublicPageFetcher publicPageFetcher;
 
     private static final String UPLOAD_DIR = "uploads/";
     /** Similarity of a keyword and its passage from which it is a subject of its own, not a word like "Friday" */
@@ -113,10 +113,12 @@ public class PdfProcessingService {
             throw new IOException("URL must start with http:// or https://");
         }
 
-        Document doc = Jsoup.connect(url)
-                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                .timeout(15000)
-                .get();
+        Document doc;
+        try {
+            doc = publicPageFetcher.fetch(url);
+        } catch (IllegalArgumentException e) {
+            throw new IOException(e.getMessage());
+        }
 
         String pageTitle = doc.title();
         String text = WebPageText.of(doc);

@@ -125,6 +125,33 @@ class AdaptiveInterviewServiceTest {
         assertEquals(List.of(1, 2), s.turnsOf(i.id()).stream().map(AdaptiveTurn::getPosition).toList());
     }
 
+    /** While the first request waits for its evaluation, the same request again is answered completely. */
+    private Interview sayTwiceAtOnce(Interview i, String text) {
+        doAnswer(first -> {
+            doReturn(HALF).when(s.ai).evaluate(any(), any(), any(), any());
+            say(i, text);
+            return HALF;
+        }).when(s.ai).evaluate(any(), any(), any(), any());
+        return say(i, text);
+    }
+
+    @Test
+    void anAnswerSentTwiceAtOnceShowsTheQuestionThatTheOtherRequestAsked() {
+        Interview i = sayTwiceAtOnce(start(5), "My sentence.");
+        assertEquals(2, i.turns().size());
+        assertNull(last(i).answer());
+        assertEquals(AdaptiveInterview.Status.ACTIVE, i.status());
+    }
+
+    @Test
+    void theLastAnswerSentTwiceAtOnceEndsTheInterviewOnce() {
+        s.answersAre(HALF);
+        Interview i = sayTwiceAtOnce(say(start(2), "My sentence."), "My second sentence.");
+        assertEquals(AdaptiveInterview.Status.COMPLETED, i.status());
+        verify(s.recorder, times(1)).end(any(), any(), any(), any());
+        verify(s.states, times(1)).updateFromObservation(any(), any(), any(), anyDouble());
+    }
+
     @Test
     void theSameAnswerToAnotherQuestionIsPractice() {
         s.answersAre(COMPLETE);

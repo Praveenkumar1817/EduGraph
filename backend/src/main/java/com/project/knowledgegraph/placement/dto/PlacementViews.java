@@ -25,7 +25,13 @@ public final class PlacementViews {
     // --- requests -----------------------------------------------------------------------------------------
 
     public record OpportunityRequest(String company, String title, String jobDescription, String jobUrl, LocalDate interviewDate, Integer dailyMinutes,
-                                     List<InterviewMode> preferredModes, String extraContext, PlacementOpportunity.Status status) {}
+                                     List<InterviewMode> preferredModes, String extraContext, PlacementOpportunity.Status status, Boolean forRole) {
+
+        public OpportunityRequest(String company, String title, String jobDescription, String jobUrl, LocalDate interviewDate, Integer dailyMinutes,
+                                  List<InterviewMode> preferredModes, String extraContext, PlacementOpportunity.Status status) {
+            this(company, title, jobDescription, jobUrl, interviewDate, dailyMinutes, preferredModes, extraContext, status, null);
+        }
+    }
 
     public record ProjectRequest(String name, String summary, String contribution, List<String> technologies, String documentation) {}
 
@@ -37,9 +43,12 @@ public final class PlacementViews {
 
     // --- opportunities ------------------------------------------------------------------------------------
 
-    /** @param openInterviewId the interview that can be continued, if any */
+    /**
+     * @param openInterviewId the interview that can be continued, if any
+     * @param forRole         whether the title is a role that was researched, and not one job with a description
+     */
     public record Opportunity(UUID id, String company, String title, LocalDate interviewDate, Long daysLeft, int dailyMinutes, List<InterviewMode> preferredModes,
-                              PlacementOpportunity.Status status, Instant createdAt, boolean analysed, Readiness readiness, Activity next, UUID openInterviewId) {}
+                              PlacementOpportunity.Status status, Instant createdAt, boolean analysed, Readiness readiness, Activity next, UUID openInterviewId, boolean forRole) {}
 
     /** @param stale whether title or text changed since the last analysis */
     public record OpportunityDetail(Opportunity opportunity, String jobDescription, String jobUrl, String extraContext, String linkedGoalId,
@@ -48,7 +57,13 @@ public final class PlacementViews {
     public record AnalysisVersion(int version, Instant createdAt, int competencies, int requirements) {}
 
     public record Requirements(int version, Instant analysedAt, Level targetLevel, String targetLevelReason, JobAnalysis.Experience experience, String extractor,
-                               List<JobAnalysis.Requirement> requirements) {}
+                               List<JobAnalysis.Requirement> requirements, JobAnalysis.Research research) {}
+
+    /** @param running whether pages are being looked for right now */
+    public record StudyMaterial(boolean running, List<StudyMaterialItem> items) {}
+
+    /** The page that was found for a competency. @param state WAITING, SEARCHING, ADDED, NOT_FOUND or FAILED */
+    public record StudyMaterialItem(String competencyId, String competencyName, String state, String resourceId, String title, String url, String source, String licence) {}
 
     // --- competencies -------------------------------------------------------------------------------------
 

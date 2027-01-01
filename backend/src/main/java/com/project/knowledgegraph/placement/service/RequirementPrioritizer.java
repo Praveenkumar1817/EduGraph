@@ -20,6 +20,8 @@ public final class RequirementPrioritizer {
     /** This many required competencies that build on another make that one essential. */
     static final int FOUNDATION_OF = 2;
     static final double UNSURE = 0.5;
+    /** A role depends on what this share of its postings asks for. */
+    static final double NEARLY_ALL = 0.70;
 
     private RequirementPrioritizer() {}
 
@@ -28,7 +30,8 @@ public final class RequirementPrioritizer {
 
     /** The most important first */
     public static List<Priority> prioritize(JobAnalysis analysis) {
-        return analysis.competencies().stream().map(c -> priority(c, analysis.competencies()))
+        return analysis.competencies().stream()
+                .map(c -> c.postings() != null && analysis.research() != null ? shared(c, analysis.research().postings()) : priority(c, analysis.competencies(), analysis.research() != null))
                 .sorted(Comparator.comparing(Priority::importance)
                         .thenComparing(p -> p.competency().classification())
                         .thenComparing(p -> -p.competency().mentions())
@@ -37,10 +40,26 @@ public final class RequirementPrioritizer {
                 .toList();
     }
 
-    private static Priority priority(Competency c, List<Competency> all) {
+    /** For a role, what counts is how many of its postings ask for something. */
+    private static Priority shared(Competency c, int total) {
+        List<String> reasons = new ArrayList<>(List.of(c.postings() + " of " + total + " current postings ask for it"
+                + (c.requiredIn() == null || c.requiredIn() == 0 ? "" : ", " + c.requiredIn() + " as a requirement")));
+        Importance importance = switch (c.classification()) {
+            case EXPLICIT_MANDATORY -> c.postings() >= NEARLY_ALL * total ? Importance.CRITICAL : Importance.IMPORTANT;
+            case EXPLICIT_PREFERRED, STRONGLY_IMPLIED -> Importance.SUPPORTING;
+            case WEAKLY_INFERRED -> Importance.OPTIONAL;
+        };
+        if (c.inTitle()) {
+            importance = importance.higher();
+            reasons.add("It is part of the name of the role");
+        }
+        return new Priority(c, importance, reasons);
+    }
+
+    private static Priority priority(Competency c, List<Competency> all, boolean role) {
         List<String> reasons = new ArrayList<>();
         if (c.standing()) {
-            reasons.add("The description does not mention it, but most interviews ask about it");
+            reasons.add(role ? "Few postings mention it, but most interviews ask about it" : "The description does not mention it, but most interviews ask about it");
             return new Priority(c, Importance.SUPPORTING, reasons);
         }
         Importance importance = switch (c.classification()) {

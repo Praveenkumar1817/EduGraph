@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  activityAction, clock, daysText, isoDay, jobPath, MODES, mostUrgent, openTurn, planDays, possibleModes, requirementRows, secondsLeft, STATES, threadsOf,
-  type Activity, type Competency, type Interview, type Opportunity, type Requirement, type Turn,
+  activityAction, clock, daysText, isoDay, jobPath, MODES, mostUrgent, openTurn, planDays, possibleModes, requirementRows, roleRows, secondsLeft, STATES, studyText, threadsOf,
+  type Activity, type Competency, type Interview, type Opportunity, type Requirement, type StudyItem, type Turn,
 } from '../src/learning/placement.ts';
 
 const activity = (id: string, more: Partial<Activity> = {}) =>
@@ -81,4 +81,18 @@ test('missing evidence never looks like a failure or a success', () => {
 test('addresses keep the job', () => {
   assert.equal(jobPath('1'), '/interview?job=1');
   assert.equal(jobPath('1', { interview: '2' }), '/interview?job=1&interview=2');
+});
+
+test('the postings for a role are quoted by skill, with their address', () => {
+  const r = (competencyId: string | null, text: string, sourceUrl: string | null = 'https://a.test/1') => ({ competencyId, text, sourceUrl, sourceName: 'A, Analyst' }) as Requirement;
+  const rows = roleRows([r('siem', 'SIEM needed'), r('siem', 'SIEM needed', 'https://a.test/2'), r('siem', 'Splunk'), r(null, 'A degree'), r('java', 'Java', null), r('linux', 'Linux')]);
+  assert.deepEqual(rows.map((x) => [x.competencyId, x.quotes.map((q) => q.text)]), [['siem', ['SIEM needed', 'Splunk']], ['linux', ['Linux']]]);
+  assert.equal(rows[0].quotes[0].sourceUrl, 'https://a.test/1');
+});
+
+test('the search for study texts says how far it is and what it found', () => {
+  const items = (...states: StudyItem['state'][]) => states.map((state) => ({ state }) as StudyItem);
+  assert.equal(studyText({ running: true, items: items('ADDED', 'NOT_FOUND', 'SEARCHING', 'WAITING') }), 'Looking for texts: 2 of 4 skills done.');
+  assert.equal(studyText({ running: false, items: items('ADDED', 'FAILED') }), 'A text for 1 of 2 skills.');
+  assert.equal(studyText({ running: false, items: items('ADDED') }), 'A text for 1 skill.');
 });

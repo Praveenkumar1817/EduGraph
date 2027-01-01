@@ -218,10 +218,10 @@ def _revisit(competency_id: str, concepts: Sequence[dict], unresolved: Sequence[
 
 def next_task(mode: str, competency_id: str, difficulty: str, concepts: Sequence[dict] = (), exclude_tasks: Sequence[str] = (), exclude_prompts: Sequence[str] = (),
               unresolved: Sequence[dict] = (), dimension: Optional[str] = None, project: Optional[dict] = None, role: str = "Software Engineer",
-              company: Optional[str] = None) -> dict:
+              company: Optional[str] = None, name: Optional[str] = None) -> dict:
     """{task, limitation, revisits}: one of the first two is None."""
     excluded, asked = set(exclude_tasks), {p.lower() for p in exclude_prompts}
-    name = BY_ID[competency_id].name
+    name = BY_ID[competency_id].name if competency_id in BY_ID else name or competency_id
     limitation = None
     if mode == FUNDAMENTALS:
         again = _revisit(competency_id, concepts, unresolved, excluded, asked)

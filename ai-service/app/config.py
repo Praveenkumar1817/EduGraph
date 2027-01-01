@@ -56,3 +56,12 @@ RUBRIC_PARTIAL_MIN = float(os.getenv("RUBRIC_PARTIAL_MIN", "0.70"))
 # From RUBRIC_PARTIAL_MIN on, a sentence also meets a criterion if one of the two implies the other this clearly.
 RUBRIC_IMPLIED_MIN = float(os.getenv("RUBRIC_IMPLIED_MIN", "0.90"))
 PLACEMENT_LLM_TIMEOUT = float(os.getenv("PLACEMENT_LLM_TIMEOUT", "20"))
+
+# Roles are researched in open sources: current job postings (himalayas.app) and Wikipedia. Both work without a key.
+OPEN_SOURCES_ENABLED = os.getenv("OPEN_SOURCES_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+OPEN_SOURCES_TIMEOUT = float(os.getenv("OPEN_SOURCES_TIMEOUT", "12"))
+OPEN_SOURCES_TTL = float(os.getenv("OPEN_SOURCES_TTL", "86400"))
+HIMALAYAS_API_KEY = os.getenv("HIMALAYAS_API_KEY", "").strip()
+# From this margin on, a term is closer to what a job is about than to benefits, degrees, companies and places.
+ROLE_SKILL_MARGIN_MIN = float(os.getenv("ROLE_SKILL_MARGIN_MIN", "0.04"))
+STUDY_PAGE_MAX_WORDS = int(os.getenv("STUDY_PAGE_MAX_WORDS", "2500"))
