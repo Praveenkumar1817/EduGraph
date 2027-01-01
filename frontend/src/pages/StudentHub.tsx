@@ -393,15 +393,15 @@ export default function StudentHub() {
                 <div className="mx-auto max-w-2xl">
                   <div className="overflow-hidden rounded-xl border">
                     <Meter label="Cards seen" total={flashcards.length} parts={[{ value: cardIndex + 1, tone: 'accent', label: 'Seen' }]} />
-                    <div onClick={() => setFlipped(!flipped)} className="flex min-h-60 cursor-pointer flex-col px-5 py-4 sm:px-6">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap gap-1.5">
-                          <Badge>{currentCard.domain}</Badge>
-                          <TelemetryPills mastery={currentCard.masteryPct} recall={currentCard.retrievabilityPct} />
-                        </div>
-                        <span className="mono-metric text-xs text-ink-3">{cardIndex + 1} / {flashcards.length}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4 sm:px-6">
+                      <div className="flex flex-wrap gap-1.5">
+                        <Badge>{displayDomain(currentCard.domain)}</Badge>
+                        <TelemetryPills mastery={currentCard.masteryPct} recall={currentCard.retrievabilityPct} />
                       </div>
+                      <span className="mono-metric text-xs text-ink-3">{cardIndex + 1} / {flashcards.length}</span>
+                    </div>
 
+                    <div onClick={() => setFlipped(!flipped)} className="flex min-h-52 cursor-pointer flex-col px-5 pb-4 sm:px-6">
                       {/* The key restarts the animation when the card turns or changes */}
                       <div key={`${cardIndex}-${flipped}`} className="flex flex-1 flex-col justify-center py-6 motion-safe:animate-card-flip">
                         {!flipped ? (
