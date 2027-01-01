@@ -5,10 +5,10 @@ import GroundedAnswer from '../components/GroundedAnswer';
 import LearningOutlook from '../components/LearningOutlook';
 import PlacementNextStep from '../components/placement/PlacementNextStep';
 import { HeaderActions } from '../components/shell';
-import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, RadialRing, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
+import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, RadialRing, reasonOf, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
 import { navItem, segment, segmentGroup } from '../components/ui';
 import {
-  ArrowRight, Award, BookOpen, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, GitCompare, Layers, Plus, RotateCw, Search,
+  ArrowRight, Award, BookOpen, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, Download, GitCompare, Layers, Plus, RotateCw, Search,
   Sparkles, Stethoscope, TriangleAlert,
 } from 'lucide-react';
 
@@ -67,6 +67,8 @@ export default function StudentHub() {
   const [quizScore, setQuizScore] = useState(0);
   const [quizAnswered, setQuizAnswered] = useState(0);
   const [quizFinished, setQuizFinished] = useState(false);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [quizMasteryPct, setQuizMasteryPct] = useState<number | null>(null);
   const [recallInput, setRecallInput] = useState('');
   const [recallChecking, setRecallChecking] = useState(false);
   const [recallResult, setRecallResult] = useState<any>(null);
@@ -127,6 +129,8 @@ export default function StudentHub() {
       setQuizScore(0);
       setQuizAnswered(0);
       setQuizFinished(false);
+      setQuizError(null);
+      setQuizMasteryPct(null);
       setDeckState('ready');
     } catch (err) {
       console.error(err);
@@ -182,18 +186,71 @@ export default function StudentHub() {
     }
   };
 
-  const handleSelectQuizOption = (opt: string) => {
+  const handleSelectQuizOption = async (opt: string) => {
     if (selectedOption !== null) return;
     const currentQ = quizQuestions[quizIndex];
+    const selectedIdx = currentQ.options.indexOf(opt);
     const isCorrect = opt === currentQ.answer;
     setSelectedOption(opt);
     setQuizAnswered(quizAnswered + 1);
+    setQuizError(null);
+    setQuizMasteryPct(null);
     if (isCorrect) {
       setQuizScore(quizScore + 1);
     }
-    axios.post(`/api/learning/concepts/${currentQ.conceptId}/quiz-submit`, {
-      score: isCorrect ? 1.0 : 0.0
-    }).then(() => setOutlookVersion((v) => v + 1)).catch(() => {});
+    try {
+      const payload = currentQ.attemptId && selectedIdx >= 0
+        ? { attemptId: currentQ.attemptId, answers: [selectedIdx] }
+        : { score: isCorrect ? 1.0 : 0.0 };
+      const res = await axios.post(`/api/learning/concepts/${currentQ.conceptId}/quiz-submit`, payload);
+      if (typeof res.data?.masteryPct === 'number') setQuizMasteryPct(res.data.masteryPct);
+      setOutlookVersion((v) => v + 1);
+      loadBase();
+    } catch (err) {
+      setQuizError(reasonOf(err, 'Could not save quiz progress.'));
+    }
+  };
+
+  const handleExportCheatSheet = async () => {
+    try {
+      const res = await axios.get('/api/learning/cheat-sheet', { params: { topic: selectedTopic } });
+      const d = res.data;
+      const lines: string[] = [
+        `# ${d.topic} — Revision Cheat-Sheet`,
+        '',
+        '## Included Resources',
+        ...(d.resources || []).map((r: any) => `- **${r.title}** (${r.type})`),
+        '',
+      ];
+      if (d.warnings?.length > 0) {
+        lines.push('## Flagged Conflicts / Deviations');
+        d.warnings.forEach((w: any) => {
+          lines.push(`- **${w.conceptName}:** ${w.sourceA} vs. ${w.sourceB} (similarity ${w.similarity})`);
+        });
+        lines.push('');
+      }
+      lines.push('## Covered Concepts');
+      (d.concepts || []).forEach((c: any) => {
+        lines.push(`### ${c.name} (${displayDomain(c.domain)} • ${c.difficulty})`);
+        if (c.description) lines.push('', c.description);
+        if (c.excerpts?.length > 0) {
+          lines.push('', '**Key Excerpts:**');
+          c.excerpts.forEach((ex: any) => {
+            lines.push(`- *${ex.resourceTitle} (p.${ex.pageNumber}):* ${ex.excerpt}...`);
+          });
+        }
+        lines.push('');
+      });
+      const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${String(d.topic || 'study').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-cheat-sheet.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setFsrsToast(reasonOf(err, 'Cheat-sheet export failed.'));
+    }
   };
 
   const handleCompareNotes = async (e: React.FormEvent) => {
@@ -238,9 +295,21 @@ export default function StudentHub() {
   };
 
   const topics = Array.from(new Set(resources.map((r: any) => r.topic || 'General'))).sort();
+  const displayDomain = (domain?: string | null) => {
+    if (domain && domain !== 'Suggested' && domain !== 'General') return domain;
+    if (topics.length === 1 && topics[0] !== 'General') return topics[0];
+    if (resources.length === 1 && resources[0]?.title) return resources[0].title;
+    return 'Uploaded Notes';
+  };
+  const coveredReadiness = readiness.filter((r: any) => (r.coveredCount || 0) > 0 || (r.masteredCount || 0) > 0);
+  const shownReadiness = (resources.length > 0 && coveredReadiness.length > 0 ? coveredReadiness : readiness)
+    .map((r: any) => ({ ...r, domain: displayDomain(r.domain) }));
+  const coveredRecs = recommendations.filter((r: any) => (r.resourceCount || 0) > 0 || (r.masteryPct ?? 20) > 20);
+  const shownRecommendations = resources.length > 0 && coveredRecs.length > 0 ? coveredRecs : recommendations;
+
   const avgReadiness =
-    readiness.length > 0
-      ? Math.round(readiness.reduce((acc, r) => acc + (r.readinessPct || 0), 0) / readiness.length)
+    shownReadiness.length > 0
+      ? Math.round(shownReadiness.reduce((acc, r) => acc + (r.readinessPct || 0), 0) / shownReadiness.length)
       : 0;
 
   const currentCard = flashcards[cardIndex];
@@ -279,6 +348,9 @@ export default function StudentHub() {
   return (
     <Page>
       <HeaderActions>
+        {resources.length > 0 && (
+          <button type="button" onClick={handleExportCheatSheet} className="btn-secondary" aria-label="Export cheat-sheet"><Download className="h-4 w-4" /><span className="max-sm:hidden">Cheat-sheet</span></button>
+        )}
         <Link to="/resources?upload=1" className="btn-primary" aria-label="Add material"><Plus className="h-4 w-4" /><span className="max-sm:hidden">Add material</span></Link>
       </HeaderActions>
 
@@ -395,21 +467,18 @@ export default function StudentHub() {
                   <p className="text-sm text-ink-2">
                     You answered {quizScore} of {quizQuestions.length} correctly. Your mastery and recommendations are up to date.
                   </p>
-                  <button
-                    onClick={() => {
-                      setQuizIndex(0);
-                      setSelectedOption(null);
-                      setQuizScore(0);
-                      setQuizAnswered(0);
-                      setQuizFinished(false);
-                    }}
-                    className="btn-primary"
-                  >
-                    <RotateCw className="h-4 w-4" /> Restart the quiz
-                  </button>
+                  <div className="flex flex-wrap justify-center gap-2 pt-1">
+                    <button onClick={() => loadDeck(selectedTopic)} className="btn-primary">
+                      <RotateCw className="h-4 w-4" /> Restart the quiz
+                    </button>
+                    <button onClick={() => setStudyMode('cards')} className="btn-secondary">
+                      Back to flashcards
+                    </button>
+                  </div>
                 </div>
               ) : currentQuiz ? (
                 <div className="mx-auto max-w-2xl space-y-4">
+                  <Meter label="Quiz progress" total={quizQuestions.length} parts={[{ value: quizIndex + (selectedOption ? 1 : 0), tone: 'accent', label: 'Answered' }]} />
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-2">
                     <span className="flex items-center gap-2">
                       <span className="tabular-nums">Question {quizIndex + 1} of {quizQuestions.length}</span>
@@ -419,20 +488,24 @@ export default function StudentHub() {
                   </div>
                   <p className="whitespace-pre-line text-base font-medium leading-relaxed">{currentQuiz.prompt}</p>
                   <div className="grid gap-2">
-                    {currentQuiz.options.map((opt: string) => {
+                    {currentQuiz.options.map((opt: string, optIdx: number) => {
                       const look = selectedOption === null ? ''
                         : opt === currentQuiz.answer ? 'choice-right'
                         : opt === selectedOption ? 'choice-wrong' : 'opacity-60';
-                      return <button key={opt} disabled={selectedOption !== null} onClick={() => handleSelectQuizOption(opt)} className={`choice ${look}`}>{opt}</button>;
+                      return <button key={`${optIdx}-${opt}`} disabled={selectedOption !== null} onClick={() => handleSelectQuizOption(opt)} className={`choice ${look}`}>{opt}</button>;
                     })}
                   </div>
+                  {quizError && <Notice tone="warn" icon={TriangleAlert} role="alert">{quizError}</Notice>}
                   {selectedOption !== null && (
                     <div className="space-y-4 border-t pt-4">
                       {currentQuiz.explanation && <p className="text-[13px] leading-relaxed text-ink-2">{currentQuiz.explanation}</p>}
+                      {quizMasteryPct !== null && (
+                        <p className="mono-metric text-xs text-ok">Updated mastery: {quizMasteryPct}%</p>
+                      )}
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <Link to={`/resources/${currentQuiz.resourceId}`} className="text-link text-[13px]">{currentQuiz.resourceTitle}, p. {currentQuiz.pageNumber}</Link>
                         {quizIndex < quizQuestions.length - 1
-                          ? <button onClick={() => { setQuizIndex(quizIndex + 1); setSelectedOption(null); }} className="btn-primary">Next question</button>
+                          ? <button onClick={() => { setQuizIndex(quizIndex + 1); setSelectedOption(null); setQuizError(null); setQuizMasteryPct(null); }} className="btn-primary">Next question</button>
                           : <button onClick={() => setQuizFinished(true)} className="btn-primary">Finish the quiz</button>}
                       </div>
                     </div>
@@ -532,16 +605,16 @@ export default function StudentHub() {
             icon={Sparkles} title="Recommended next actions" className="lg:col-span-7"
             action={<Link to="/learn" className="text-link text-[13px]">All study paths</Link>}
           >
-            {baseState === 'loading' ? <Skeleton rows={4} className="h-24" /> : recommendations.length === 0 ? (
+            {baseState === 'loading' ? <Skeleton rows={4} className="h-24" /> : shownRecommendations.length === 0 ? (
               <EmptyState icon={Sparkles} title="No recommendations yet">They appear once you have studied or searched a topic.</EmptyState>
             ) : (
               <ul className="-my-4 divide-y">
-                {recommendations.slice(0, 5).map((rec: any) => (
+                {shownRecommendations.slice(0, 5).map((rec: any) => (
                   <li key={rec.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
                     <div className="min-w-0 flex-1 basis-64">
                       <div className="flex flex-wrap items-baseline gap-x-2">
                         <span className="text-sm font-semibold">{rec.name}</span>
-                        <span className="text-xs text-ink-3">{rec.domain}, about <span className="tabular-nums">{rec.estimatedMinutes || 10}</span> min</span>
+                        <span className="text-xs text-ink-3">{displayDomain(rec.domain)}, about <span className="tabular-nums">{rec.estimatedMinutes || 10}</span> min</span>
                       </div>
                       {rec.reasons?.length > 0 && (
                         <p className="mt-1 text-[13px] leading-relaxed text-ink-2"><span className="font-medium text-ink">Why now:</span> {rec.reasons.slice(0, 2).join('. ')}</p>
@@ -565,13 +638,13 @@ export default function StudentHub() {
             <Card
               title="Topic readiness"
               variant="subtle"
-              action={readiness.length > 0 && <RadialRing value={avgReadiness} size={56} tone={avgReadiness >= 70 ? 'ok' : avgReadiness >= 40 ? 'accent' : 'warn'} label="Average" />}
+              action={shownReadiness.length > 0 && <RadialRing value={avgReadiness} size={56} tone={avgReadiness >= 70 ? 'ok' : avgReadiness >= 40 ? 'accent' : 'warn'} label="Average" />}
             >
-              {baseState === 'loading' ? <Skeleton rows={4} className="h-9" /> : readiness.length === 0 ? (
+              {baseState === 'loading' ? <Skeleton rows={4} className="h-9" /> : shownReadiness.length === 0 ? (
                 <p className="text-[13px] text-ink-2">Readiness appears once your material covers a topic.</p>
               ) : (
                 <>
-                  <TopicReadiness topics={readiness} />
+                  <TopicReadiness topics={shownReadiness} />
                   <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
                     <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-ok" /> Mastered</span>
                     <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-accent" /> Covered by material</span>

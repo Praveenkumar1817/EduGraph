@@ -66,11 +66,10 @@ public class LearningController {
     }
 
     @GetMapping("/cheat-sheet")
-    public ResponseEntity<Map<String, Object>> getCheatSheet(@RequestParam("topic") String topic) {
-        if (topic == null || topic.trim().isEmpty()) {
-            return ResponseEntity.badRequest().build();
-        }
-        return ResponseEntity.ok(learningService.getTopicCheatSheet(topic.trim()));
+    public ResponseEntity<Map<String, Object>> getCheatSheet(
+            @RequestParam(value = "topic", required = false) String topic) {
+        String normalized = (topic == null || topic.trim().isEmpty()) ? "ALL" : topic.trim();
+        return ResponseEntity.ok(learningService.getTopicCheatSheet(normalized));
     }
 
     @PostMapping("/behavior")
@@ -179,15 +178,16 @@ public class LearningController {
     public Map<String, Object> getFlashcards(
             @RequestParam(value = "topic", required = false) String topic,
             @RequestParam(value = "userId", required = false) String userId) {
-        return learningService.getFlashcardsAndQuiz(topic, userId);
+        String uid = currentUser.id(userId);
+        return attemptService.attachStudyDeckAttempts(uid, learningService.getFlashcardsAndQuiz(topic, uid));
     }
 
     @PostMapping("/flashcards/review")
     public ResponseEntity<Map<String, Object>> reviewFlashcard(@RequestBody Map<String, Object> payload) {
         String conceptId = String.valueOf(payload.get("conceptId"));
-        String userId = payload.get("userId") != null ? String.valueOf(payload.get("userId")) : null;
+        String uid = userId(payload);
         int grade = payload.get("grade") instanceof Number n ? n.intValue() : 3;
-        return ResponseEntity.ok(learningService.reviewFlashcard(conceptId, userId, grade));
+        return ResponseEntity.ok(learningService.reviewFlashcard(conceptId, uid, grade));
     }
 
     @PostMapping("/compare-notes")

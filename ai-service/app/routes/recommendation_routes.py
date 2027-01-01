@@ -392,16 +392,41 @@ def verify_explanation(request: VerifyExplanationRequest):
     )
 
 
+def _is_code_fragment(s: str) -> bool:
+    if re.search(r"(\{|\}|;|=>|===|!==|->|\b(?:SELECT|INSERT|UPDATE|CREATE TABLE|FROM\s+\w+\s+WHERE)\b)", s, re.I):
+        return True
+    if re.search(r"\b(?:for|while|if)\s*\(|\b(?:public|private|static|void|const|let|var|def|class)\s+\w+|\bnew\s+\w+[<(]", s):
+        return True
+    symbols = sum(1 for ch in s if ch in "{}[]();=<>*+-/")
+    return len(s) > 0 and (symbols / len(s)) > 0.08
+
+
+def _clean_pdf_prose(text: str) -> str:
+    cleaned = re.sub(r"https?://\S+|www\.\S+|@\w+", " ", text or "")
+    cleaned = re.sub(r"\bPa\s+ern\b", "Pattern", cleaned)
+    cleaned = re.sub(r"\blet\s+s\b", "let's", cleaned, flags=re.I)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _extract_clean_sentences(text: str) -> List[str]:
     if not text:
         return []
-    # Strip URLs, @handles, and noisy SQL/table clutter lines
-    cleaned = re.sub(r"https?://\S+|www\.\S+|@\w+", " ", text)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = _clean_pdf_prose(text)
     sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if 30 <= len(s.strip()) <= 220]
-    # Prefer conceptual sentences over raw SQL/code fragments
-    good = [s for s in sents if not re.search(r"\b(SELECT|INSERT|UPDATE|CREATE TABLE|FROM\s+\w+\s+WHERE)\b", s, re.I)]
-    return good if good else sents
+    prose = [
+        s for s in sents
+        if not _is_code_fragment(s) and not re.match(r"^(?:Problem\s+\d+|Leetcode[-:\s])", s, re.I)
+    ]
+    if prose:
+        return prose
+    non_code = [s for s in sents if not _is_code_fragment(s)]
+    return non_code
+
+
+def _subject_label(domain: str, resource_title: str) -> str:
+    if domain and domain.strip() not in ("Suggested", "General", ""):
+        return domain.strip()
+    return resource_title.strip() if resource_title and resource_title.strip() else "your study material"
 
 
 @router.post("/study-deck", response_model=StudyDeckResponse)
@@ -413,13 +438,24 @@ def build_study_deck(request: StudyDeckRequest):
 
     for idx, item in enumerate(request.items):
         sents = _extract_clean_sentences(item.content)
-        best_fact = sents[0] if sents else (item.description.strip() if item.description.strip() else item.content[:180].strip())
+        subject = _subject_label(item.domain, item.resourceTitle)
+        if sents:
+            best_fact = sents[0]
+        elif len(item.description.strip()) >= 20:
+            best_fact = item.description.strip()
+        else:
+            raw_clean = _clean_pdf_prose(item.content)
+            best_fact = (
+                f"{item.conceptName} is a {subject} concept covered in {item.resourceTitle} (p. {item.pageNumber})."
+                if _is_code_fragment(raw_clean) or len(raw_clean) < 25
+                else raw_clean[:180].strip()
+            )
         back_text = item.description.strip() if len(item.description.strip()) >= 25 else best_fact
 
         flashcards.append({
             "id": item.conceptId,
             "front": item.conceptName,
-            "domain": item.domain,
+            "domain": subject,
             "back": back_text,
             "keyFact": best_fact,
             "masteryPct": item.masteryPct,
@@ -431,43 +467,36 @@ def build_study_deck(request: StudyDeckRequest):
 
         # Multi-format quiz generation (rotates across 3 distinct cognitive formats)
         fmt = idx % 3
-        if fmt == 0:
-            # Format 1: Mechanism / Statement Verification MCQ
-            true_stmt = best_fact[:150] + ("..." if len(best_fact) > 150 else "")
-            options = [
-                true_stmt,
-                f"{item.conceptName} only applies to physical hardware interrupts and never in {item.domain}.",
-                f"{item.conceptName} eliminates the need for any prerequisite structures or state tracking.",
-                f"{item.conceptName} is deprecated and cannot be combined with other {item.domain} techniques.",
+        if fmt == 1:
+            # Format 2: Cloze / Fill-in-the-Key-Term inside a clean single prose sentence
+            words = re.findall(r"\b[A-Za-z]{5,}\b", best_fact)
+            cname_lower = item.conceptName.lower()
+            c_words = set(re.findall(r"[a-z]+", cname_lower))
+            candidates = [
+                w for w in words
+                if w.lower() not in c_words
+                and w.lower() not in cname_lower
+                and w.lower() not in {"which", "where", "there", "these", "those", "about", "using", "between", "covered", "concept", "material", "leetcode", "problem"}
+                and len(re.findall(r"\b" + re.escape(w) + r"\b", best_fact, re.I)) == 1
             ]
-            # Deterministic rotation
-            rot = idx % 4
-            rotated = options[rot:] + options[:rot]
-            quiz.append({
-                "id": f"q-{item.conceptId}",
-                "conceptId": item.conceptId,
-                "conceptName": item.conceptName,
-                "questionType": "CONCEPT_VERIFICATION",
-                "prompt": f"Which statement accurately describes {item.conceptName} based on your {item.domain} notes?",
-                "options": rotated,
-                "answer": true_stmt,
-                "explanation": f"Grounded in {item.resourceTitle} (Page {item.pageNumber}): \"{true_stmt}\"",
-                "resourceId": item.resourceId,
-                "resourceTitle": item.resourceTitle,
-                "pageNumber": item.pageNumber,
-            })
-        elif fmt == 1:
-            # Format 2: Cloze / Fill-in-the-Key-Term inside a clean single sentence
-            words = re.findall(r"\b[A-Za-z][A-Za-z0-9\-]{4,}\b", best_fact)
-            c_words = set(w.lower() for w in item.conceptName.split())
-            candidates = [w for w in words if w.lower() not in c_words and w.lower() not in {"which", "where", "there", "these", "those", "about", "using", "between"}]
-            if candidates:
+            if candidates and not _is_code_fragment(best_fact):
                 target_term = candidates[len(candidates) // 2]
                 cloze_sent = re.sub(r"\b" + re.escape(target_term) + r"\b", "_____", best_fact, count=1)
-                distractor_terms = [n for n in all_names if n.lower() != target_term.lower()][:3]
-                while len(distractor_terms) < 3:
-                    distractor_terms.append(["latency", "partitioning", "abstraction", "deadlock"][len(distractor_terms)])
-                opts = distractor_terms + [target_term]
+                distractor_terms: List[str] = []
+                for n in all_names:
+                    clean_n = n.strip()
+                    if clean_n.lower() != target_term.lower() and clean_n.lower() != cname_lower and " " not in clean_n and clean_n not in distractor_terms:
+                        distractor_terms.append(clean_n.lower() if target_term.islower() else clean_n)
+                    if len(distractor_terms) >= 3:
+                        break
+                fallback_terms = ["complexity", "traversal", "recursion", "partition", "iteration", "memory"]
+                for ft in fallback_terms:
+                    if len(distractor_terms) >= 3:
+                        break
+                    cand_ft = ft.capitalize() if target_term[0].isupper() else ft
+                    if cand_ft.lower() != target_term.lower() and cand_ft not in distractor_terms:
+                        distractor_terms.append(cand_ft)
+                opts = distractor_terms[:3] + [target_term]
                 rot = (idx + 1) % 4
                 opts = opts[rot:] + opts[:rot]
                 quiz.append({
@@ -484,14 +513,37 @@ def build_study_deck(request: StudyDeckRequest):
                     "pageNumber": item.pageNumber,
                 })
                 continue
-            # Fallback to True/False if no suitable cloze term
-            fmt = 2
+            fmt = 0
 
-        if fmt == 2:
+        if fmt == 0:
+            # Format 1: Mechanism / Statement Verification MCQ
+            true_stmt = best_fact[:150] + ("..." if len(best_fact) > 150 else "")
+            options = [
+                true_stmt,
+                f"{item.conceptName} only applies to physical hardware interrupts and cannot be used in {subject}.",
+                f"{item.conceptName} removes the need for any prerequisite data structures or algorithmic steps.",
+                f"{item.conceptName} is deprecated and never appears in {subject} problems.",
+            ]
+            rot = idx % 4
+            rotated = options[rot:] + options[:rot]
+            quiz.append({
+                "id": f"q-{item.conceptId}",
+                "conceptId": item.conceptId,
+                "conceptName": item.conceptName,
+                "questionType": "CONCEPT_VERIFICATION",
+                "prompt": f"Which statement accurately describes {item.conceptName} based on your {subject} notes?",
+                "options": rotated,
+                "answer": true_stmt,
+                "explanation": f"Grounded in {item.resourceTitle} (Page {item.pageNumber}): \"{true_stmt}\"",
+                "resourceId": item.resourceId,
+                "resourceTitle": item.resourceTitle,
+                "pageNumber": item.pageNumber,
+            })
+        else:
             # Format 3: True / False Spot-the-Error
             make_false = (idx % 2 == 1)
             if make_false:
-                claim = f"{item.conceptName} guarantees zero overhead and never depends on any prior {item.domain} foundations."
+                claim = f"{item.conceptName} runs only as a hardware interrupt and is unrelated to {subject} workflows."
                 ans = "False — Contradicts notes"
                 expl = f"False. From {item.resourceTitle} (p.{item.pageNumber}): \"{best_fact[:140]}\""
             else:

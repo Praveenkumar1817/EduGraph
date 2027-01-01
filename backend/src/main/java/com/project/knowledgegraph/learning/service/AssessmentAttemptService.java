@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -51,6 +52,37 @@ public class AssessmentAttemptService {
         Map<String, Object> out = new LinkedHashMap<>(quiz);
         out.put("attemptId", attempt.getId());
         return out;
+    }
+
+    /** Attaches a single-use server-graded attemptId to each question in the Student Hub quiz deck. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> attachStudyDeckAttempts(String userId, Map<String, Object> deck) {
+        if (deck == null || !(deck.get("quiz") instanceof List<?> quizList) || quizList.isEmpty()) {
+            return deck;
+        }
+        for (Object item : quizList) {
+            if (!(item instanceof Map<?, ?> raw)) continue;
+            Map<String, Object> q = (Map<String, Object>) raw;
+            if (!(q.get("conceptId") instanceof String conceptId) || conceptId.isBlank()) continue;
+            if (!(q.get("options") instanceof List<?> options) || options.isEmpty()) continue;
+            String answer = q.get("answer") != null ? String.valueOf(q.get("answer")) : "";
+            int correctIdx = -1;
+            for (int i = 0; i < options.size(); i++) {
+                if (answer.equals(String.valueOf(options.get(i)))) {
+                    correctIdx = i;
+                    break;
+                }
+            }
+            if (correctIdx < 0) continue;
+            AnswerKey key = new AnswerKey(List.of(new AnswerKey.Question(correctIdx, options.size())));
+            AssessmentAttempt attempt = new AssessmentAttempt();
+            attempt.setUserId(userId);
+            attempt.setConceptId(conceptId);
+            attempt.setAnswerKeyJson(key.toJson());
+            attemptRepo.save(attempt);
+            q.put("attemptId", attempt.getId());
+        }
+        return deck;
     }
 
     @Transactional

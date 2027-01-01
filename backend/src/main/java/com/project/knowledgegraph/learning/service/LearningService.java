@@ -255,6 +255,7 @@ public class LearningService {
                         WHERE $topic = '' OR coalesce(r.topic, 'General') = $topic
                         WITH ch, semScore, r
                         WHERE $topic = '' OR r IS NOT NULL
+                        WITH ch, semScore, r
                         ORDER BY semScore DESC
                         LIMIT 20
                         OPTIONAL MATCH (ch)-[:MENTIONS]->(c:Concept)
@@ -425,14 +426,17 @@ public class LearningService {
     }
 
     public Map<String, Object> getTopicCheatSheet(String topic) {
+        boolean allTopics = topic == null || topic.isBlank() || "ALL".equalsIgnoreCase(topic.trim());
+        String filterTopic = allTopics ? "" : topic.trim();
+
         List<Map<String, Object>> resources = new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (r:Resource)
-                        WHERE coalesce(r.topic, 'General') = $topic
+                        WHERE $topic = '' OR coalesce(r.topic, 'General') = $topic
                         RETURN r.id AS id, r.title AS title, r.resourceType AS type, r.url AS url
                         ORDER BY r.title ASC
                         """)
-                        .bind(topic).to("topic")
+                        .bind(filterTopic).to("topic")
                         .fetch()
                         .all()
         );
@@ -440,11 +444,11 @@ public class LearningService {
         List<Map<String, Object>> concepts = new ArrayList<>(
                 neo4jClient.query("""
                         MATCH (r:Resource)-[:COVERS]->(c:Concept)
-                        WHERE coalesce(r.topic, 'General') = $topic
+                        WHERE $topic = '' OR coalesce(r.topic, 'General') = $topic
                         WITH DISTINCT c
                         OPTIONAL MATCH (ch:Chunk)-[:MENTIONS]->(c)
                         OPTIONAL MATCH (res:Resource {id: ch.resourceId})
-                        WHERE res IS NULL OR coalesce(res.topic, 'General') = $topic
+                        WHERE res IS NULL OR $topic = '' OR coalesce(res.topic, 'General') = $topic
                         WITH c,
                              collect(DISTINCT CASE WHEN ch IS NOT NULL AND res IS NOT NULL THEN {
                                  resourceTitle: res.title,
@@ -459,7 +463,7 @@ public class LearningService {
                                [e IN excerpts WHERE e IS NOT NULL] AS excerpts
                         ORDER BY c.name ASC
                         """)
-                        .bind(topic).to("topic")
+                        .bind(filterTopic).to("topic")
                         .fetch()
                         .all()
         );
@@ -472,20 +476,20 @@ public class LearningService {
                         WITH c, ch1, ch2, vector.similarity.cosine(ch1.embedding, ch2.embedding) AS sim
                         WHERE sim < 0.55
                         MATCH (r1:Resource {id: ch1.resourceId}), (r2:Resource {id: ch2.resourceId})
-                        WHERE coalesce(r1.topic, 'General') = $topic OR coalesce(r2.topic, 'General') = $topic
+                        WHERE $topic = '' OR coalesce(r1.topic, 'General') = $topic OR coalesce(r2.topic, 'General') = $topic
                         RETURN c.name AS conceptName,
                                r1.title AS sourceA,
                                r2.title AS sourceB,
                                round(sim * 1000.0) / 1000.0 AS similarity
                         LIMIT 10
                         """)
-                        .bind(topic).to("topic")
+                        .bind(filterTopic).to("topic")
                         .fetch()
                         .all()
         );
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("topic", topic);
+        out.put("topic", allTopics ? "All Study Material" : filterTopic);
         out.put("resources", resources);
         out.put("concepts", concepts);
         out.put("warnings", warnings);
@@ -777,12 +781,13 @@ public class LearningService {
                 .replaceAll("\\s+", " ")
                 .trim();
 
-        // Pick the best 1-2 sentences (preferring ones that mention the concept or have real prose)
+        // Pick the best 1-2 prose sentences (skip raw code lines when prose is available)
         String[] sentences = cleaned.split("(?<=[.!?])\\s+");
         StringBuilder chosen = new StringBuilder();
         for (String s : sentences) {
             String st = s.trim();
             if (st.length() < 25) continue;
+            if (st.matches(".*(\\{|\\}|;|=>|===|\\bfor\\s*\\(|\\bif\\s*\\(|\\bnew\\s+\\w+<).*")) continue;
             if (st.toLowerCase(Locale.ROOT).contains(conceptName.toLowerCase(Locale.ROOT)) || chosen.length() == 0) {
                 if (chosen.length() + st.length() > 260 && chosen.length() > 0) break;
                 if (chosen.length() > 0) chosen.append(" ");

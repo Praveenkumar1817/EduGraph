@@ -11,6 +11,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 public class ResourceService {
@@ -22,6 +23,10 @@ public class ResourceService {
     public Optional<Resource> findById(String id) { return repository.findById(id); }
     public Resource save(Resource resource) { return repository.save(resource); }
     public List<Resource> findByConceptId(String conceptId) { return repository.findByConceptId(conceptId); }
+    public Set<String> findCoveredConceptIds() {
+        Set<String> ids = repository.findCoveredConceptIds();
+        return ids != null ? ids : Set.of();
+    }
 
     public void deleteById(String id) {
         repository.findById(id).ifPresent(res -> {

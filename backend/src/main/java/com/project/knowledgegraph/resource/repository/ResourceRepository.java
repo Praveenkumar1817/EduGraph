@@ -4,9 +4,13 @@ import org.springframework.data.neo4j.repository.Neo4jRepository;
 import org.springframework.data.neo4j.repository.query.Query;
 import org.springframework.stereotype.Repository;
 import java.util.List;
+import java.util.Set;
 
 @Repository
 public interface ResourceRepository extends Neo4jRepository<Resource, String> {
+    @Query("MATCH (:Resource)-[:COVERS]->(c:Concept) RETURN DISTINCT c.id")
+    Set<String> findCoveredConceptIds();
+
     @Query("MATCH (r:Resource)-[:COVERS]->(c:Concept) WHERE c.id = $id RETURN r")
     List<Resource> findByConceptId(String id);
 

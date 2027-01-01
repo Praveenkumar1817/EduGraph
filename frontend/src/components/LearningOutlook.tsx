@@ -61,10 +61,16 @@ export default function LearningOutlook({ version, children }: {
     return () => { current = false; };
   }, [version, attempt]);
 
-  const outlook = useMemo(() => (concepts ? learningOutlook(concepts, now) : null), [concepts, now]);
+  const studiedConcepts = useMemo(() => {
+    if (!concepts) return null;
+    const scoped = concepts.filter((c) => c.hasMaterial || c.learningState === 'REVIEWED');
+    return scoped.length > 0 ? scoped : concepts;
+  }, [concepts]);
+
+  const outlook = useMemo(() => (studiedConcepts ? learningOutlook(studiedConcepts, now) : null), [studiedConcepts, now]);
 
   if (failed) return <><LoadError what="Your learning overview" onRetry={() => setAttempt((n) => n + 1)} />{children}</>;
-  if (!outlook || !concepts) {
+  if (!outlook || !concepts || !studiedConcepts) {
     return (
       <>
         <div role="status" aria-label="Loading" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -84,7 +90,7 @@ export default function LearningOutlook({ version, children }: {
     <>
       <div role="group" aria-label="Learning overview" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
-          label="Mastered Concepts" tone="ok" value={mastered.length} unit={`of ${concepts.length}`}
+          label="Mastered Concepts" tone="ok" value={mastered.length} unit={`of ${studiedConcepts.length}`}
           insight={reviewedCount === 0 ? 'Nothing assessed yet. A quiz sets the first value.' : `${reviewedCount} assessed so far${weak.length > 0 ? `, ${weak.length} still weak` : ''}.`}
         />
         <Kpi

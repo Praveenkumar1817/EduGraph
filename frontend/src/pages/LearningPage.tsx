@@ -87,8 +87,16 @@ export default function LearningPage() {
         axios.get('/api/learning/behavior-recommendations'),
         axios.get('/api/learning/recommender-metrics')
       ]);
-      setRecommendations(recRes.data?.recommendations || []);
-      setTopicReadiness(recRes.data?.topicReadiness || []);
+      setRecommendations((() => {
+        const all = recRes.data?.recommendations || [];
+        const covered = all.filter((r: any) => (r.resourceCount || 0) > 0 || (r.masteryPct ?? 20) > 20);
+        return covered.length > 0 ? covered : all;
+      })());
+      setTopicReadiness((() => {
+        const all = recRes.data?.topicReadiness || [];
+        const covered = all.filter((t: any) => (t.coveredCount || 0) > 0 || (t.masteredCount || 0) > 0);
+        return covered.length > 0 ? covered : all;
+      })());
       setBehaviorEvents(recRes.data?.eventCount || 0);
       setMetrics(metRes.data || null);
     } catch (err) {
@@ -112,7 +120,10 @@ export default function LearningPage() {
         (a.name || '').localeCompare(b.name || '')
       );
       setConcepts(sorted);
-      const defaultTarget = sorted.find((c: any) => c.name === 'Transactions') || sorted[0];
+      const defaultTarget =
+        sorted.find((c: any) => c.hasMaterial)
+        || sorted.find((c: any) => c.name === 'Transactions')
+        || sorted[0];
       if (defaultTarget) setSelectedConceptId((current) => current || defaultTarget.id);
     } catch (err) {
       console.error(err);

@@ -221,29 +221,32 @@ public class AdaptiveInterviewService {
     // --- what comes next ----------------------------------------------------------------------------------
 
     private PlacementViews.Interview advance(AdaptiveInterview interview, boolean endNow) {
-        PlacementOpportunity opportunity = opportunities.require(interview.getUserId(), interview.getOpportunityId());
+        AdaptiveInterview current = require(interview.getUserId(), interview.getId());
+        List<AdaptiveTurn> asked = turns.findByInterviewIdOrderByPositionAsc(current.getId());
+        if (current.getStatus() != Status.ACTIVE) return view(current, asked, null);
+        PlacementOpportunity opportunity = opportunities.require(current.getUserId(), current.getOpportunityId());
         Profile profile = profiles.require(opportunity);
-        List<AdaptiveTurn> asked = turns.findByInterviewIdOrderByPositionAsc(interview.getId());
         List<AdaptiveTurn> answered = asked.stream().filter(AdaptiveTurn::answered).toList();
-        if (endNow) return finish(interview, opportunity, profile, answered, answered.isEmpty() ? "You ended the interview before the first answer." : "You ended the interview.");
+        if (endNow) return finish(current, opportunity, profile, answered, answered.isEmpty() ? "You ended the interview before the first answer." : "You ended the interview.");
 
         AdaptiveTurn last = asked.get(asked.size() - 1);
-        Decision decision = InterviewConductor.decide(situation(interview, profile, asked));
+        if (!last.answered()) return view(current, asked, null);
+        Decision decision = InterviewConductor.decide(situation(current, profile, asked));
         if (decision instanceof FollowUp f) {
             List<AdaptiveTurn> thread = InterviewConductor.thread(asked, last.getThreadId());
             InterviewTask.FollowUp worded = word(thread, f);
-            store(() -> recorder.ask(interview.getId(), interview.getUserId(), last.getId(),
-                    position -> AdaptiveTurn.followUp(interview, position, thread.get(0), f.action(), worded.type(), f.criterionId(), worded.prompt(), f.reason())));
+            store(() -> recorder.ask(current.getId(), current.getUserId(), last.getId(),
+                    position -> AdaptiveTurn.followUp(current, position, thread.get(0), f.action(), worded.type(), f.criterionId(), worded.prompt(), f.reason())));
         } else if (decision instanceof NewQuestion next) {
-            close(interview, profile, last);
+            close(current, profile, last);
             // What the thread just showed is part of the picture for the next question
-            Found found = findTask(interview, profiles.require(opportunity), next.openings());
-            if (found.task() == null) return finish(interview, opportunity, profile, answered, found.limitation());
-            store(() -> recorder.ask(interview.getId(), interview.getUserId(), last.getId(), position -> AdaptiveTurn.opening(interview, position, found.task(), found.reason(), found.revisits())));
+            Found found = findTask(current, profiles.require(opportunity), next.openings());
+            if (found.task() == null) return finish(current, opportunity, profile, answered, found.limitation());
+            store(() -> recorder.ask(current.getId(), current.getUserId(), last.getId(), position -> AdaptiveTurn.opening(current, position, found.task(), found.reason(), found.revisits())));
         } else {
-            return finish(interview, opportunity, profile, answered, ((Finish) decision).reason());
+            return finish(current, opportunity, profile, answered, ((Finish) decision).reason());
         }
-        return view(require(interview.getUserId(), interview.getId()), turns.findByInterviewIdOrderByPositionAsc(interview.getId()), null);
+        return view(require(current.getUserId(), current.getId()), turns.findByInterviewIdOrderByPositionAsc(current.getId()), null);
     }
 
     private PlacementViews.Interview finish(AdaptiveInterview interview, PlacementOpportunity opportunity, Profile profile, List<AdaptiveTurn> answered, String reason) {

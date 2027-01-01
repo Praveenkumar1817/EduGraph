@@ -276,7 +276,7 @@ export default function ResourceManagement() {
             ))}
           </div>
         )}
-        {selectedTopic !== 'ALL' && (
+        {resources.length > 0 && (
           <button onClick={() => handleExportTopicCheatSheet(selectedTopic)} className="btn-secondary"><Download className="h-4 w-4" /> Export Cheat-Sheet</button>
         )}
       </div>

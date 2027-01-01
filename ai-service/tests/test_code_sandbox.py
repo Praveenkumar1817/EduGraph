@@ -37,7 +37,7 @@ def test_a_correct_program_passes_and_hidden_input_stays_hidden():
     ("print('nonsense')", "WRONG_OUTPUT"),
     ("raise SystemExit(3)", "RUNTIME_ERROR"),
     ("while True: pass", "TIME_LIMIT"),
-    ("x = bytearray(2_000_000_000); x[::4096] = b'1' * len(x[::4096])", "MEMORY_LIMIT"),
+    ("x = bytearray(b'a') * 400_000_000", "MEMORY_LIMIT"),
     ("import socket; socket.create_connection(('1.1.1.1', 53), 2)", "RUNTIME_ERROR"),
     ("open('/etc/x', 'w')", "RUNTIME_ERROR"),
 ])

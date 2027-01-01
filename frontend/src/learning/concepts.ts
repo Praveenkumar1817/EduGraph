@@ -18,6 +18,8 @@ export interface ConceptNode {
   lastReviewedAt?: string | null;
   /** UNREVIEWED: the values are initial assumptions. UNKNOWN: nothing is stored. */
   learningState?: 'REVIEWED' | 'UNREVIEWED' | 'UNKNOWN';
+  /** True when at least one uploaded resource in the library covers this concept. */
+  hasMaterial?: boolean;
 }
 
 export interface PrerequisiteEdge {

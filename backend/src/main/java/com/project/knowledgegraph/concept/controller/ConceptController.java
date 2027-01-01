@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/concepts")
@@ -39,8 +40,13 @@ public class ConceptController {
     public List<ConceptGraphNode> getAllConcepts(HttpServletRequest request) {
         Map<String, ConceptLearningState> states = principalResolver.identify(request)
                 .map(cognitiveStateService::findStates).orElse(Map.of());
+        Set<String> covered = resourceService.findCoveredConceptIds();
+        Set<String> coveredIds = covered != null ? covered : Set.of();
         return conceptService.getAllConcepts().stream()
-                .map(c -> new ConceptGraphNode(c, states.getOrDefault(c.getId(), ConceptLearningState.UNKNOWN)))
+                .map(c -> new ConceptGraphNode(
+                        c,
+                        states.getOrDefault(c.getId(), ConceptLearningState.UNKNOWN),
+                        coveredIds.contains(c.getId())))
                 .toList();
     }
 
