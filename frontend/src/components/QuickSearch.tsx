@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { FileText, Network, Search, Sparkles, type LucideIcon } from 'lucide-react';
+import { CircleAlert, FileText, Network, Search, Sparkles, type LucideIcon } from 'lucide-react';
+import { learnerHeaders } from '../auth';
+import { reasonOf } from './kit';
+import { useGlobalLearner } from './shell';
 
 interface Entry { key: string; group: string; label: string; detail?: string; to: string; icon: LucideIcon }
 
 /** Ctrl+K: jumps to a page, a concept or a resource, or asks the study material. */
 export default function QuickSearch({ pages, onClose }: { pages: { to: string; label: string; icon: LucideIcon }[]; onClose: () => void }) {
+  const [userId] = useGlobalLearner();
   const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -14,19 +18,43 @@ export default function QuickSearch({ pages, onClose }: { pages: { to: string; l
   const [active, setActive] = useState(0);
   const [concepts, setConcepts] = useState<{ id: string; name: string; domain?: string }[]>([]);
   const [resources, setResources] = useState<{ id: string; title: string; topic?: string }[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const currentUser = useRef(userId);
 
   useEffect(() => {
     const element = dialog.current;
-    element?.showModal();
-    let current = true;
-    // Pages can be found without either of them
-    axios.get('/api/concepts').then((res) => current && setConcepts(res.data || [])).catch(() => {});
-    axios.get('/api/resources').then((res) => current && setResources(res.data || [])).catch(() => {});
+    element?.showModal?.();
     return () => {
-      current = false;
-      element?.close();
+      element?.close?.();
     };
   }, []);
+
+  useEffect(() => {
+    let current = true;
+    currentUser.current = userId;
+    setConcepts([]);
+    setResources([]);
+    setLoadError(null);
+    const headers = learnerHeaders(userId);
+    Promise.all([
+      axios.get('/api/concepts', { headers }),
+      axios.get('/api/resources'),
+    ]).then(([cRes, rRes]) => {
+      if (!current || currentUser.current !== userId) return;
+      if (!Array.isArray(cRes.data) || !Array.isArray(rRes.data)) {
+        setLoadError('Unexpected response while loading search index.');
+        return;
+      }
+      setConcepts(cRes.data);
+      setResources(rRes.data);
+    }).catch((err) => {
+      if (!current || currentUser.current !== userId) return;
+      setLoadError(reasonOf(err, 'Could not load concepts or library items.'));
+    });
+    return () => {
+      current = false;
+    };
+  }, [userId]);
 
   const entries = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -79,6 +107,12 @@ export default function QuickSearch({ pages, onClose }: { pages: { to: string; l
         />
         <kbd className="mono-metric rounded border px-1.5 py-0.5 text-[11px] text-ink-3">esc</kbd>
       </div>
+      {loadError && (
+        <div role="alert" className="flex items-center gap-2 border-b border-risk-line bg-risk-tint px-4 py-2 text-xs text-risk">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
       <ul ref={list} id="quick-list" role="listbox" aria-label="Results" className="max-h-[50vh] overflow-y-auto p-2">
         {entries.map((entry, i) => (
           <li key={entry.key} role="presentation">

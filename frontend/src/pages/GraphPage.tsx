@@ -21,9 +21,10 @@ import axios from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
 import CustomNode from '../components/CustomNode';
 import { GraphSimulationContext, type GraphSimulation } from '../components/GraphSimulationContext';
-import { HeaderActions } from '../components/shell';
+import { HeaderActions, useGlobalLearner } from '../components/shell';
+import { learnerHeaders } from '../auth';
 import { navItem } from '../components/ui';
-import { Badge, humanize, Notice, StatusBadge } from '../components/kit';
+import { Badge, humanize, Notice, reasonOf, StatusBadge } from '../components/kit';
 import { ForecastControls, GraphLegend, WhatIfSummary } from '../components/GraphSimulator';
 import { layoutConcepts } from '../learning/graphLayout';
 import { hasMastered, prerequisiteEdges, secondaryEdges, type ConceptNode } from '../learning/concepts';
@@ -96,6 +97,7 @@ function LearningStatePanel({ concept, simulation }: { concept: ConceptNode; sim
 }
 
 export default function GraphPage() {
+  const [userId] = useGlobalLearner();
   const [searchParams] = useSearchParams();
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -103,8 +105,11 @@ export default function GraphPage() {
   const [concepts, setConcepts] = useState<ConceptNode[]>([]);
   const [confidence, setConfidence] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState(false);
+  const [loadErrorReason, setLoadErrorReason] = useState<string | null>(null);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedConcept, setSelectedConcept] = useState<any>(null);
+  const currentUser = useRef(userId);
   const [filterDomain, setFilterDomain] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [showRelated, setShowRelated] = useState(false);
@@ -129,16 +134,24 @@ export default function GraphPage() {
 
   const domains = useMemo(() => ['All', ...[...new Set(concepts.map((c) => c.domain).filter((d) => d != null))].sort()], [concepts]);
 
-  useEffect(() => {
-    fetchConcepts();
-  }, []);
-
-  const fetchConcepts = async () => {
+  const fetchConcepts = useCallback(async (targetUser: string) => {
+    setLoading(true);
+    setLoadError(false);
+    setLoadErrorReason(null);
+    setSelectionError(null);
     try {
+      const headers = learnerHeaders(targetUser);
       const [res, analysisRes] = await Promise.all([
-        axios.get('/api/concepts'),
+        axios.get('/api/concepts', { headers }),
         axios.get('/api/analysis/overview').catch(() => ({ data: { concepts: [] } }))
       ]);
+      if (currentUser.current !== targetUser) return;
+      if (!Array.isArray(res.data)) {
+        setConcepts([]);
+        setLoadError(true);
+        setLoadErrorReason('Unexpected concept graph response from server.');
+        return;
+      }
       const confidenceMap: Record<string, string> = {};
       (analysisRes.data?.concepts || []).forEach((ac: any) => {
         confidenceMap[ac.id] = ac.confidenceLevel;
@@ -146,12 +159,23 @@ export default function GraphPage() {
       setConfidence(confidenceMap);
       setConcepts(res.data);
     } catch (err) {
+      if (currentUser.current !== targetUser) return;
       console.error(err);
+      setConcepts([]);
       setLoadError(true);
+      setLoadErrorReason(reasonOf(err, 'The concept graph could not be loaded. Check that the backend is running, then reload the page.'));
     } finally {
-      setLoading(false);
+      if (currentUser.current === targetUser) setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    currentUser.current = userId;
+    setSelectedConcept(null);
+    setConcepts([]);
+    dispatch({ type: 'reset' });
+    fetchConcepts(userId);
+  }, [userId, fetchConcepts]);
 
   const visibleConcepts = useMemo(() => concepts.filter((c) =>
     (filterDomain === 'All' || c.domain === filterDomain) && c.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -228,8 +252,15 @@ export default function GraphPage() {
   }, [visibleConcepts, simulation.dayOffset, now]);
 
   const selectAndLoadConcept = useCallback(async (conceptId: string, label?: string, panToNode = false) => {
+    const capturedUser = currentUser.current;
+    setSelectionError(null);
     try {
       const response = await axios.get(`/api/concepts/${conceptId}/graph`);
+      if (currentUser.current !== capturedUser) return;
+      if (!response.data?.concept) {
+        setSelectionError('Concept details returned an empty response.');
+        return;
+      }
       setSelectedConcept(response.data);
       if (panToNode && flow) {
         flow.fitView({ nodes: [{ id: conceptId }], maxZoom: 1.15, duration: 350, padding: 0.4 });
@@ -238,9 +269,11 @@ export default function GraphPage() {
         actionType: 'VIEW_CONCEPT',
         targetId: conceptId,
         targetName: label ?? response.data?.concept?.name ?? conceptId,
-      }).catch(() => {});
+      }, { headers: learnerHeaders(capturedUser) }).catch(() => {});
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setSelectionError(reasonOf(err, 'Concept details could not be loaded. Please try again.'));
     }
   }, [flow]);
 
@@ -361,7 +394,14 @@ export default function GraphPage() {
         {loadError && (
           <Panel position="top-center" className="!mt-24">
             <Notice tone="risk" icon={CircleAlert} role="alert">
-              The concept graph could not be loaded. Check that the backend is running, then reload the page.
+              {loadErrorReason || 'The concept graph could not be loaded. Check that the backend is running, then reload the page.'}
+            </Notice>
+          </Panel>
+        )}
+        {selectionError && (
+          <Panel position="top-center" className="!mt-24">
+            <Notice tone="risk" icon={CircleAlert} role="alert">
+              {selectionError}
             </Notice>
           </Panel>
         )}

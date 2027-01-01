@@ -70,8 +70,8 @@ public class WhatIfSimulatorService {
                        c.name AS name,
                        coalesce(c.estimatedMinutes, 10) AS estimatedMinutes,
                        coalesce(c.downstreamUnlockCount, 0) AS downstreamUnlockCount,
-                       coalesce(s.pMastery, CASE WHEN c.masteryStatus = 'MASTERED' THEN 0.90 WHEN c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
-                       coalesce(s.stability, CASE WHEN c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
+                       coalesce(s.pMastery, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 0.90 WHEN $uid = 'default-user' AND c.masteryStatus = 'NEEDS_REVIEW' THEN 0.35 ELSE 0.20 END) AS pMastery,
+                       coalesce(s.stability, CASE WHEN $uid = 'default-user' AND c.masteryStatus = 'MASTERED' THEN 5.0 ELSE 1.0 END) AS stability,
                        coalesce(s.difficulty, 5.0) AS difficulty,
                        s.lastReviewedAt AS lastReviewedAt,
                        collect(DISTINCT pre.id) AS prereqIds

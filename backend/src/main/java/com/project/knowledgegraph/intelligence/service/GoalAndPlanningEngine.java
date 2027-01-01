@@ -184,15 +184,17 @@ public class GoalAndPlanningEngine {
             int version,
             Set<String> alreadyCompletedConceptIds,
             String rationale) {
-        List<String> targetIds = goal.getTargetConceptIdsCsv() == null
+        List<String> targetIds = goal.getTargetConceptIdsCsv() == null || goal.getTargetConceptIdsCsv().isBlank()
                 ? List.of()
-                : List.of(goal.getTargetConceptIdsCsv().split(","));
+                : java.util.Arrays.stream(goal.getTargetConceptIdsCsv().split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .toList();
 
         Collection<Map<String, Object>> rows = neo4jClient.query("""
                 MATCH (c:Concept)
-                WHERE ($domainPattern = '' AND size($targetIds) = 0)
-                   OR ($domainPattern <> '' AND coalesce(c.domain, 'General') =~ $domainPattern)
-                   OR EXISTS { MATCH (c)-[:PREREQUISITE_OF*0..6]->(target:Concept) WHERE target.id IN $targetIds }
+                WHERE (size($targetIds) > 0 AND EXISTS { MATCH (c)-[:PREREQUISITE_OF*0..6]->(target:Concept) WHERE target.id IN $targetIds })
+                   OR (size($targetIds) = 0 AND ($domainPattern = '' OR coalesce(c.domain, 'General') =~ $domainPattern))
                 OPTIONAL MATCH p = (pre:Concept)-[:PREREQUISITE_OF*1..6]->(c)
                 WITH c, max(coalesce(length(p), 0)) AS topoDepth
                 OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c)

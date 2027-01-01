@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import GroundedAnswer from '../components/GroundedAnswer';
 import LearningOutlook from '../components/LearningOutlook';
 import StudyDrawer, { type StudyTarget } from '../components/StudyDrawer';
 import PlacementNextStep from '../components/placement/PlacementNextStep';
-import { HeaderActions } from '../components/shell';
+import { HeaderActions, useGlobalLearner } from '../components/shell';
+import { learnerHeaders } from '../auth';
 import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, RadialRing, reasonOf, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
 import { navItem, segment, segmentGroup } from '../components/ui';
 import {
@@ -24,10 +25,10 @@ const GRADES = [
 function TopicReadiness({ topics }: { topics: any[] }) {
   return (
     <ul className="space-y-4">
-      {topics.map((t) => {
+      {topics.map((t, idx) => {
         const covered = Math.max(0, Math.min(t.totalConcepts, t.coveredCount) - t.masteredCount);
         return (
-          <li key={t.domain}>
+          <li key={`${t.domain}-${idx}`}>
             <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[13px]">
               <span className="truncate font-medium">{t.domain}</span>
               <span className="mono-metric font-semibold">{t.readinessPct}%</span>
@@ -48,6 +49,7 @@ function TopicReadiness({ topics }: { topics: any[] }) {
 }
 
 export default function StudentHub() {
+  const [userId] = useGlobalLearner();
   const [activeTab, setActiveTab] = useState<'flashcards' | 'compare' | 'ask'>('flashcards');
 
   // Shared library & readiness data
@@ -92,38 +94,55 @@ export default function StudentHub() {
   const [studyTarget, setStudyTarget] = useState<StudyTarget | null>(null);
   const [baseState, setBaseState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [deckState, setDeckState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [fsrsError, setFsrsError] = useState<string | null>(null);
+  const [recallError, setRecallError] = useState<string | null>(null);
+  const [askError, setAskError] = useState<string | null>(null);
+  const currentUser = useRef(userId);
+  const baseRequestSeq = useRef(0);
+  const deckRequestSeq = useRef(0);
 
-  const loadBase = async () => {
+  const loadBase = async (targetUser = currentUser.current) => {
+    const seq = ++baseRequestSeq.current;
+    const headers = learnerHeaders(targetUser);
     try {
       const [resList, recData, diagData] = await Promise.all([
         axios.get('/api/resources'),
-        axios.get('/api/learning/behavior-recommendations'),
-        axios.get('/api/learning/diagnose')
+        axios.get('/api/learning/behavior-recommendations', { headers }),
+        axios.get('/api/learning/diagnose', { headers })
       ]);
-      const list = resList.data || [];
+      if (currentUser.current !== targetUser || seq !== baseRequestSeq.current) return;
+      const list = Array.isArray(resList.data) ? resList.data : [];
       setResources(list);
-      setReadiness(recData.data?.topicReadiness || []);
-      setRecommendations(recData.data?.recommendations || []);
-      setTopGaps(diagData.data || []);
+      setReadiness(Array.isArray(recData.data?.topicReadiness) ? recData.data.topicReadiness : []);
+      setRecommendations(Array.isArray(recData.data?.recommendations) ? recData.data.recommendations : []);
+      setTopGaps(Array.isArray(diagData.data) ? diagData.data : []);
       if (list.length >= 2 && !refId && !notesId) {
         setRefId(list[0].id);
         setNotesId(list[1].id);
       }
       setBaseState('ready');
     } catch (err) {
+      if (currentUser.current !== targetUser || seq !== baseRequestSeq.current) return;
       console.error(err);
       setBaseState((state) => (state === 'ready' ? state : 'failed')); // what is shown already stays
     }
   };
 
-  const loadDeck = async (topic: string) => {
+  const loadDeck = async (topic: string, targetUser = currentUser.current) => {
+    const seq = ++deckRequestSeq.current;
     setDeckState('loading');
     try {
       const res = await axios.get('/api/learning/flashcards', {
-        params: topic === 'ALL' ? {} : { topic }
+        params: topic === 'ALL' ? {} : { topic },
+        headers: learnerHeaders(targetUser)
       });
-      setFlashcards(res.data?.flashcards || []);
-      setQuizQuestions(res.data?.quiz || []);
+      if (currentUser.current !== targetUser || seq !== deckRequestSeq.current) return;
+      if (!res.data || typeof res.data !== 'object') {
+        setDeckState('failed');
+        return;
+      }
+      setFlashcards(Array.isArray(res.data?.flashcards) ? res.data.flashcards : []);
+      setQuizQuestions(Array.isArray(res.data?.quiz) ? res.data.quiz : []);
       setCardIndex(0);
       setFlipped(false);
       setQuizIndex(0);
@@ -133,31 +152,55 @@ export default function StudentHub() {
       setQuizFinished(false);
       setQuizError(null);
       setQuizMasteryPct(null);
+      setFsrsError(null);
+      setRecallError(null);
       setDeckState('ready');
     } catch (err) {
+      if (currentUser.current !== targetUser || seq !== deckRequestSeq.current) return;
       console.error(err);
       setDeckState('failed');
     }
   };
 
   useEffect(() => {
-    loadBase();
-  }, []);
+    currentUser.current = userId;
+    setReadiness([]);
+    setRecommendations([]);
+    setTopGaps([]);
+    setFlashcards([]);
+    setQuizQuestions([]);
+    setRecallInput('');
+    setRecallResult(null);
+    setRecallError(null);
+    setFsrsToast(null);
+    setFsrsError(null);
+    setQuizError(null);
+    setQuizMasteryPct(null);
+    setAskError(null);
+    setSearchResult(null);
+    setCompareResult(null);
+    setCompareError(null);
+    setBaseState('loading');
+    loadBase(userId);
+  }, [userId]);
 
   useEffect(() => {
-    loadDeck(selectedTopic);
-  }, [selectedTopic]);
+    loadDeck(selectedTopic, userId);
+  }, [userId, selectedTopic]);
 
   const handleFsrsReview = async (card: any, grade: number) => {
+    const capturedUser = currentUser.current;
+    setFsrsError(null);
     try {
       const res = await axios.post('/api/learning/flashcards/review', {
         conceptId: card.id,
         grade
-      });
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
       const nextDays = res.data?.nextReviewInDays ?? 1;
       const mPct = res.data?.state?.masteryPct ?? card.masteryPct ?? 20;
       setFsrsToast(`Scheduled next review in ${nextDays}d • Mastery ${mPct}%`);
-      loadBase();
+      loadBase(capturedUser);
       setOutlookVersion((v) => v + 1);
       setRecallInput('');
       setRecallResult(null);
@@ -166,25 +209,37 @@ export default function StudentHub() {
         setFlipped(false);
       }
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setFsrsToast(null);
+      setFsrsError(reasonOf(err, 'Could not save flashcard review. Please try again.'));
     }
   };
 
   const handleActiveRecallCheck = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentCard || recallInput.trim().length < 3) return;
+    const capturedUser = currentUser.current;
     setRecallChecking(true);
+    setRecallError(null);
     try {
       const res = await axios.post(`/api/learning/concepts/${currentCard.id}/verify-explanation`, {
         explanation: recallInput.trim()
-      });
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
+      if (!res.data?.verification) {
+        setRecallError('Explanation check returned an empty response.');
+        return;
+      }
       setRecallResult(res.data);
       setOutlookVersion((v) => v + 1);
-      loadBase();
+      loadBase(capturedUser);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setRecallError(reasonOf(err, 'Could not check your explanation. Please try again.'));
     } finally {
-      setRecallChecking(false);
+      if (currentUser.current === capturedUser) setRecallChecking(false);
     }
   };
 
@@ -192,6 +247,11 @@ export default function StudentHub() {
     if (selectedOption !== null) return;
     const currentQ = quizQuestions[quizIndex];
     const selectedIdx = currentQ.options.indexOf(opt);
+    if (!currentQ?.attemptId || selectedIdx < 0) {
+      setQuizError('This question is missing a valid attempt ID and cannot be graded.');
+      return;
+    }
+    const capturedUser = currentUser.current;
     const isCorrect = opt === currentQ.answer;
     setSelectedOption(opt);
     setQuizAnswered(quizAnswered + 1);
@@ -201,14 +261,17 @@ export default function StudentHub() {
       setQuizScore(quizScore + 1);
     }
     try {
-      const payload = currentQ.attemptId && selectedIdx >= 0
-        ? { attemptId: currentQ.attemptId, answers: [selectedIdx] }
-        : { score: isCorrect ? 1.0 : 0.0 };
-      const res = await axios.post(`/api/learning/concepts/${currentQ.conceptId}/quiz-submit`, payload);
+      const res = await axios.post(
+        `/api/learning/concepts/${currentQ.conceptId}/quiz-submit`,
+        { attemptId: currentQ.attemptId, answers: [selectedIdx] },
+        { headers: learnerHeaders(capturedUser) }
+      );
+      if (currentUser.current !== capturedUser) return;
       if (typeof res.data?.masteryPct === 'number') setQuizMasteryPct(res.data.masteryPct);
       setOutlookVersion((v) => v + 1);
-      loadBase();
+      loadBase(capturedUser);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       setQuizError(reasonOf(err, 'Could not save quiz progress.'));
     }
   };
@@ -278,17 +341,27 @@ export default function StudentHub() {
   const runAskQuery = async (qText: string) => {
     const trimmed = qText.trim();
     if (!trimmed) return;
+    const capturedUser = currentUser.current;
     setQuestion(trimmed);
     setSearching(true);
+    setAskError(null);
     try {
       const res = await axios.get('/api/learning/search', {
-        params: { q: trimmed, topic: askTopic !== 'ALL' ? askTopic : undefined }
+        params: { q: trimmed, topic: askTopic !== 'ALL' ? askTopic : undefined },
+        headers: learnerHeaders(capturedUser)
       });
+      if (currentUser.current !== capturedUser) return;
+      if (!res.data || typeof res.data !== 'object') {
+        setAskError('Search returned an unexpected empty response.');
+        return;
+      }
       setSearchResult(res.data);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setAskError(reasonOf(err, 'Could not search your notes right now. Please try again.'));
     } finally {
-      setSearching(false);
+      if (currentUser.current === capturedUser) setSearching(false);
     }
   };
 
@@ -448,6 +521,7 @@ export default function StudentHub() {
                           {recallChecking && <Spinner />}{recallChecking ? 'Checking' : 'Check'}
                         </button>
                       </form>
+                      {recallError && <Notice tone="risk" icon={TriangleAlert} role="alert">{recallError}</Notice>}
                       {recallResult?.verification && (
                         <Notice tone="none" role="status" title={humanize(recallResult.verification.verdict)}>
                           <div className="mono-metric text-xs text-ink-2">
@@ -474,6 +548,7 @@ export default function StudentHub() {
                     </div>
                   </div>
                   {fsrsToast && <p role="status" className="mt-3 text-center text-[13px] text-ok">{fsrsToast}</p>}
+                  {fsrsError && <Notice tone="risk" icon={TriangleAlert} role="alert" className="mt-3">{fsrsError}</Notice>}
                 </div>
               ) : quizFinished ? (
                 <div className="mx-auto max-w-md space-y-3 py-6 text-center">
@@ -606,6 +681,7 @@ export default function StudentHub() {
                   <input type="text" aria-label="Question" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask anything your material covers" className="field sm:flex-1" />
                   <button type="submit" disabled={searching || !question.trim()} className="btn-primary !h-9">{searching && <Spinner />}{searching ? 'Searching' : 'Ask'}</button>
                 </form>
+                {askError && <Notice tone="risk" icon={TriangleAlert} role="alert">{askError}</Notice>}
                 {searchResult && <GroundedAnswer result={searchResult} onAsk={runAskQuery} />}
               </div>
             )}

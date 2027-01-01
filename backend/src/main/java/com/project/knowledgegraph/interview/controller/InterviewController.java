@@ -13,7 +13,6 @@ import java.util.UUID;
 /** Interview preparation. The user always comes from the authenticated request, never from a parameter. */
 @RestController
 @RequestMapping("/api/interview")
-@CrossOrigin(origins = "*")
 public class InterviewController {
 
     private final InterviewPrepService interviewService;

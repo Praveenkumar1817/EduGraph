@@ -10,6 +10,7 @@ import com.project.knowledgegraph.intelligence.repository.LearningPlanRepository
 import com.project.knowledgegraph.intelligence.service.GoalAndPlanningEngine;
 import com.project.knowledgegraph.intelligence.service.LearningMemoryService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
+import org.springframework.data.neo4j.core.Neo4jClient;
 import org.junit.jupiter.api.*;
 import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.Driver;
@@ -169,6 +170,82 @@ class GraphQueryScopingIT {
         client.query("CREATE (:ObeCourse {id: $id, name: 'before ownership'})").bind(RUN).to("id").run();
         assertThrows(AuthException.class, () -> service.getCourseDetails(RUN, profA));
         assertTrue(service.listCourses("default-user").stream().anyMatch(c -> RUN.equals(c.get("id"))));
+    }
+
+    @Test
+    void legacyMasteryStatusDoesNotLeakAcrossUsersInLearningModules() {
+        client.query("""
+                MATCH (c:Concept) WHERE c.id IN [$dm, $rel, $mod]
+                SET c.masteryStatus = 'MASTERED'
+                """)
+                .bind(RUN + "discrete-math").to("dm")
+                .bind(RUN + "relations").to("rel")
+                .bind(RUN + "model").to("mod")
+                .run();
+        client.query("MATCH (c:Concept {id: $sql}) SET c.masteryStatus = 'NEEDS_REVIEW'")
+                .bind(RUN + "sql").to("sql")
+                .run();
+        client.query("""
+                MATCH (c:Concept {id: $dm})
+                CREATE (r:Resource {id: $res, title: 'Legacy Isolation Notes', topic: $dbms}),
+                       (ch:Chunk {id: $chk, resourceId: $res, content: 'Discrete math sets the foundation for relations.', pageNumber: 1})
+                MERGE (r)-[:COVERS]->(c)
+                MERGE (ch)-[m:MENTIONS]->(c) SET m.similarity = 0.95
+                """)
+                .bind(RUN + "discrete-math").to("dm")
+                .bind(RUN + "res").to("res")
+                .bind(DBMS).to("dbms")
+                .bind(RUN + "chk").to("chk")
+                .run();
+
+        AiServiceClient ai = mock(AiServiceClient.class);
+        LearningMemoryService memory = mock(LearningMemoryService.class);
+        RecommendationEngineService recommender = new RecommendationEngineService(client, ai, memory);
+        LearningService learning = new LearningService(client, ai, new CognitiveStateService(client), recommender);
+        WhatIfSimulatorService simulator = new WhatIfSimulatorService(client);
+
+        // 1. Learning path for isolated USER must NOT prune or report 90% from c.masteryStatus
+        Map<String, Object> isolatedPath = learning.getLearningPath(RUN + "model", USER, true, null);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> isolatedSteps = (List<Map<String, Object>>) isolatedPath.get("steps");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> isolatedSkipped = (List<Map<String, Object>>) isolatedPath.get("skippedMasteredSteps");
+        assertEquals(List.of("discrete-math", "relations", "model"),
+                isolatedSteps.stream().map(s -> s.get("name")).toList(),
+                "Unreviewed prerequisites must stay active for isolated user");
+        assertTrue(isolatedSteps.stream().allMatch(s -> ((Number) s.get("masteryPct")).intValue() == 20));
+        assertTrue(isolatedSkipped.isEmpty());
+
+        // Contrast: default-user still retains legacy masteryStatus fallback when ConceptState is absent
+        Map<String, Object> defaultPath = learning.getLearningPath(RUN + "model", "default-user", true, null);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> defaultSkipped = (List<Map<String, Object>>) defaultPath.get("skippedMasteredSteps");
+        assertTrue(defaultSkipped.stream().anyMatch(s -> "discrete-math".equals(s.get("name"))
+                && ((Number) s.get("masteryPct")).intValue() == 90));
+
+        // 2. Flashcard deck for isolated USER must NOT inherit MASTERED status
+        Map<String, Object> deck = learning.getFlashcardsAndQuiz(DBMS, USER);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> cards = (List<Map<String, Object>>) deck.get("flashcards");
+        assertFalse(cards.isEmpty());
+        assertNull(cards.get(0).get("masteryStatus"));
+
+        // 3. Struggled-concept root-cause detection must ignore default-user's NEEDS_REVIEW on sql
+        assertEquals(Set.of(), prerequisitesOfStruggled(recommender));
+
+        // 4. What-If simulator for isolated USER ignores c.masteryStatus='MASTERED', whereas default-user retains it
+        Map<String, Object> simIsolated = simulator.simulate(USER, "ROOT_CAUSE_FIRST", 30, 7, RUN + "model");
+        Map<String, Object> simDefault = simulator.simulate("default-user", "ROOT_CAUSE_FIRST", 30, 7, RUN + "model");
+        long isolatedBaseline = ((Number) simIsolated.get("baselineMasteryPct")).longValue();
+        long defaultBaseline = ((Number) simDefault.get("baselineMasteryPct")).longValue();
+        assertTrue(isolatedBaseline <= 20L, "Isolated user baseline should not be inflated by c.masteryStatus, got " + isolatedBaseline);
+        assertTrue(defaultBaseline > isolatedBaseline, "default-user should still retain legacy masteryStatus fallback");
+    }
+
+    @Test
+    void targetConceptIdsWithDomainExcludesUnrelatedDomainSiblings() {
+        assertEquals(List.of("discrete-math", "relations", "model"), plannedConcepts(DBMS, List.of(RUN + "model")),
+                "Explicit targetConceptIds must pull only targets and their prerequisites, not unrelated DBMS siblings");
     }
 
     private List<String> plannedConcepts(String domain, List<String> targetConceptIds) {

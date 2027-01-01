@@ -12,7 +12,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/curriculum")
-@CrossOrigin(origins = "*")
 public class CurriculumController {
 
     private final CurriculumIntelligenceService curriculumService;

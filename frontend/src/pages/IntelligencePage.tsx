@@ -6,6 +6,7 @@ import StudyDrawer, { type StudyTarget } from '../components/StudyDrawer';
 import WorkflowPlan from '../components/WorkflowPlan';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { HeaderActions, useGlobalLearner } from '../components/shell';
+import { learnerHeaders } from '../auth';
 import {
   Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Skeleton, Spinner, StatusBadge, toneOf,
 } from '../components/kit';
@@ -30,7 +31,7 @@ function HistoryCard({ title, items, empty, render }: { title: string; items: an
 }
 
 export default function IntelligencePage() {
-  const [userId, setUserId] = useGlobalLearner();
+  const [userId] = useGlobalLearner();
   const [context, setContext] = useState<any>(null);
   const [strategy, setStrategy] = useState<any>(null);
   const [workflows, setWorkflows] = useState<any[]>([]);
@@ -44,6 +45,7 @@ export default function IntelligencePage() {
   const [goalDomain, setGoalDomain] = useState('DBMS');
   const [dailyMinutes, setDailyMinutes] = useState(120);
   const [horizonDays, setHorizonDays] = useState(7);
+  const [targetConceptIds, setTargetConceptIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [creatingGoal, setCreatingGoal] = useState(false);
 
@@ -60,22 +62,23 @@ export default function IntelligencePage() {
   const sessionRef = useRef<HTMLDivElement>(null);
   const sessionId = activeSession?.intervention?.id;
 
-  const headers = { 'X-User-Id': userId };
+  const headers = learnerHeaders(userId);
   // An answer can arrive after the learner was switched, and must not show one learner's data to another
   const currentUser = useRef(userId);
 
-  const loadAll = async () => {
+  const loadAll = async (targetUser = currentUser.current) => {
+    const reqHeaders = learnerHeaders(targetUser);
     setLoading(true);
     try {
       const [ctxRes, stratRes, wfRes, intRes, memRes, diagRes] = await Promise.all([
-        axios.get('/api/intelligence/context', { headers }),
-        axios.get('/api/intelligence/strategy', { headers }),
-        axios.get('/api/intelligence/workflows', { headers }),
-        axios.get('/api/intelligence/interventions', { headers }),
-        axios.get('/api/intelligence/memory', { headers }),
-        axios.get('/api/intelligence/diagnoses', { headers })
+        axios.get('/api/intelligence/context', { headers: reqHeaders }),
+        axios.get('/api/intelligence/strategy', { headers: reqHeaders }),
+        axios.get('/api/intelligence/workflows', { headers: reqHeaders }),
+        axios.get('/api/intelligence/interventions', { headers: reqHeaders }),
+        axios.get('/api/intelligence/memory', { headers: reqHeaders }),
+        axios.get('/api/intelligence/diagnoses', { headers: reqHeaders })
       ]);
-      if (currentUser.current !== userId) return;
+      if (currentUser.current !== targetUser) return;
       setContext(ctxRes.data);
       setStrategy(stratRes.data);
       setWorkflows(wfRes.data || []);
@@ -85,15 +88,25 @@ export default function IntelligencePage() {
       setLoadFailed(false);
     } catch (err) {
       console.error(err);
-      if (currentUser.current === userId) setLoadFailed(true);
+      if (currentUser.current === targetUser) setLoadFailed(true);
     } finally {
-      if (currentUser.current === userId) setLoading(false);
+      if (currentUser.current === targetUser) setLoading(false);
     }
   };
 
   useEffect(() => {
     currentUser.current = userId;
-    loadAll();
+    setContext(null);
+    setStrategy(null);
+    setWorkflows([]);
+    setInterventions([]);
+    setMemories([]);
+    setDiagnoses([]);
+    setActiveSession(null);
+    setActiveWorkflowId(null);
+    setLastEvaluation(null);
+    setTargetConceptIds([]);
+    loadAll(userId);
   }, [userId]);
 
   useEffect(() => {
@@ -111,9 +124,11 @@ export default function IntelligencePage() {
         title: goalTitle,
         targetDomain: goalDomain,
         dailyStudyMinutes: dailyMinutes,
-        targetDate
+        targetDate,
+        ...(targetConceptIds.length > 0 ? { targetConceptIds } : {})
       }, { headers });
       setCreatingGoal(false);
+      setTargetConceptIds([]);
       await loadAll();
     } catch (err) {
       console.error(err);
@@ -193,9 +208,16 @@ export default function IntelligencePage() {
   const handleSubmitSessionAssessment = async () => {
     if (!activeSession?.intervention) return;
     const questions = activeSession.assessment?.questions || [];
-    const result = questions.length > 0
-      ? { answers: questions.map((_: any, idx: number) => quizAnswers[idx] ?? null) }
-      : { score: 0.75 };
+    if (questions.length === 0) {
+      setActionError('This session has no assessment questions yet. Complete the explanation check above to provide genuine evidence.');
+      return;
+    }
+    const unanswered = questions.some((_: any, idx: number) => typeof quizAnswers[idx] !== 'number');
+    if (unanswered) {
+      setActionError('Answer every question before submitting your understanding check.');
+      return;
+    }
+    const result = { answers: questions.map((_: any, idx: number) => quizAnswers[idx]) };
 
     setActionError(null);
     try {
@@ -242,38 +264,18 @@ export default function IntelligencePage() {
     ['Evidence', bestAction.supportingEvidence], ['What it brings', bestAction.expectedBenefit],
   ];
 
-  const learnerSelect = (
-    <select
-      aria-label="Learner"
-      value={userId}
-      onChange={(e) => {
-        setUserId(e.target.value);
-        setActiveSession(null); // it belongs to the previous learner
-        setLastEvaluation(null);
-        setActionError(null);
-      }}
-      className="field !h-[34px]"
-    >
-      <option value="default-user">default-user</option>
-      <option value="student-a">student-a</option>
-      <option value="student-b">student-b</option>
-    </select>
-  );
-
   return (
     <Page>
       <HeaderActions>
-        <div className="w-36 max-md:hidden">{learnerSelect}</div>
-        <button onClick={loadAll} aria-label="Refresh" title="Refresh" className="btn-secondary btn-icon max-sm:hidden"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+        <button onClick={() => loadAll()} aria-label="Refresh" title="Refresh" className="btn-secondary btn-icon max-sm:hidden"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
         <button onClick={() => { setActionError(null); setCreatingGoal(true); }} aria-label="New goal" className="btn-primary"><Plus className="h-4 w-4" /><span className="max-sm:hidden">New goal</span></button>
       </HeaderActions>
 
-      <div className="flex gap-2 md:hidden">
-        {learnerSelect}
-        <button onClick={loadAll} aria-label="Refresh" className="btn-secondary btn-icon sm:hidden"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+      <div className="flex gap-2 sm:hidden">
+        <button onClick={() => loadAll()} aria-label="Refresh" className="btn-secondary btn-icon"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
       </div>
 
-      {loadFailed && <LoadError what="Your learning state" onRetry={loadAll} />}
+      {loadFailed && <LoadError what="Your learning state" onRetry={() => loadAll()} />}
       {actionError && !creatingGoal && <Notice tone="risk" icon={CircleAlert} role="alert">{actionError}</Notice>}
       {starting && <Notice tone="accent" role="status"><span className="flex items-center gap-2"><Spinner /> Preparing your session from your material</span></Notice>}
 
@@ -376,7 +378,7 @@ export default function IntelligencePage() {
                 headers={headers}
                 referenceShown={!explaining}
                 onWritingChange={setExplaining}
-                onEvaluated={loadAll}
+                onEvaluated={() => loadAll()}
               />
 
               {!explaining && questions.length > 0 && (
@@ -402,10 +404,14 @@ export default function IntelligencePage() {
               )}
 
               {!explaining && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <button onClick={handleSubmitSessionAssessment} className="btn-primary">{questions.length > 0 ? 'Submit my answers' : 'Finish the session'}</button>
-                  {questions.length > 0 && <span className="text-[13px] tabular-nums text-ink-2">{Object.keys(quizAnswers).length} of {questions.length} answered</span>}
-                </div>
+                questions.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button onClick={handleSubmitSessionAssessment} className="btn-primary">Submit my answers</button>
+                    <span className="text-[13px] tabular-nums text-ink-2">{Object.keys(quizAnswers).length} of {questions.length} answered</span>
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-ink-2">No quiz questions are available for this session. Use the explanation check above to assess your understanding.</p>
+                )
               )}
             </section>
           )}
@@ -474,7 +480,10 @@ export default function IntelligencePage() {
 
           <MisconceptionPanel
             memories={memories}
-            conceptName={(id) => interventions.find((row) => row.intervention.conceptId === id)?.intervention.conceptName}
+            conceptName={(id) =>
+              (context?.concepts || []).find((c: any) => c.id === id)?.name
+              ?? interventions.find((row) => row.intervention.conceptId === id)?.intervention.conceptName
+            }
             onRevisit={(conceptId) => handleExecuteStrategyAction({ conceptId, selectedAction: 'TARGETED_EXPLANATION' })}
           />
 
@@ -531,6 +540,29 @@ export default function IntelligencePage() {
             <Labeled label="Study time per day" value={`${dailyMinutes} min`}>
               <input type="range" min={30} max={240} step={15} value={dailyMinutes} onChange={(e) => setDailyMinutes(Number(e.target.value))} className="block w-full" />
             </Labeled>
+            {(context?.concepts?.length ?? 0) > 0 && (
+              <Labeled label={`Target concepts (optional${targetConceptIds.length > 0 ? `, ${targetConceptIds.length} selected` : ''})`}>
+                <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border bg-subtle p-2.5 text-[13px]">
+                  {(context.concepts as any[])
+                    .filter((c) => goalDomain.trim().toUpperCase() === 'ALL' || !goalDomain.trim() || String(c.domain || '').toLowerCase().includes(goalDomain.trim().toLowerCase()))
+                    .map((c) => {
+                      const checked = targetConceptIds.includes(c.id);
+                      return (
+                        <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-surface">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => setTargetConceptIds((prev) => checked ? prev.filter((id) => id !== c.id) : [...prev, c.id])}
+                            className="h-3.5 w-3.5"
+                          />
+                          <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                          {c.domain && <span className="text-xs text-ink-3">{c.domain}</span>}
+                        </label>
+                      );
+                    })}
+                </div>
+              </Labeled>
+            )}
             {actionError && <Notice tone="risk" role="alert">{actionError}</Notice>}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setCreatingGoal(false)} className="btn-ghost">Cancel</button>

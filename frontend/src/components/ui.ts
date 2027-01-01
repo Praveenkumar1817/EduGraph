@@ -1,9 +1,29 @@
 /**
- * Class names for the controls that carry a state. Buttons, cards and fields are plain classes in style.css.
- * A solid accent fill means "primary action" and nothing else.
+ * Shared state-driven control styles. Visual tokens and primitive component classes live in style.css.
+ * A solid accent fill denotes primary actions only.
  */
 
-/** A filter or tab that can be selected. */
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type ButtonSize = 'sm' | 'md' | 'lg';
+
+export function buttonClasses({
+  variant = 'secondary',
+  size = 'md',
+  iconOnly = false,
+  className = '',
+}: {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  iconOnly?: boolean;
+  className?: string;
+} = {}) {
+  const variantClass = `btn-${variant}`;
+  const sizeClass = size === 'md' ? '' : `btn-${size}`;
+  const iconClass = iconOnly ? 'btn-icon' : '';
+  return [variantClass, sizeClass, iconClass, className].filter(Boolean).join(' ');
+}
+
+/** A filter or navigation tab that carries an active state. */
 export const navItem = (active: boolean) =>
   `inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border font-medium transition-colors duration-150 ${
     active
@@ -11,7 +31,7 @@ export const navItem = (active: boolean) =>
       : 'border-transparent text-ink-2 hover:bg-subtle hover:text-ink'
   }`;
 
-/** A segmented control for views inside a page or card. */
+/** A compact segmented control for switching views within a card or workspace. */
 export const segmentGroup = 'inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-subtle p-0.5';
 export const segment = (active: boolean) =>
   `inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${

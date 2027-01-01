@@ -3,9 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import GroundedAnswer from '../components/GroundedAnswer';
 import StudyDrawer, { type StudyTarget } from '../components/StudyDrawer';
-import { HeaderActions } from '../components/shell';
+import { HeaderActions, useGlobalLearner } from '../components/shell';
+import { learnerHeaders } from '../auth';
 import {
-  Badge, Card, EmptyState, humanize, Labeled, LoadError, Meter, Modal, Notice, Page, Skeleton, Spinner, Stat, StatusBadge,
+  Badge, Card, EmptyState, humanize, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Skeleton, Spinner, Stat, StatusBadge,
   TelemetryPills, toneOf,
 } from '../components/kit';
 import {
@@ -40,6 +41,7 @@ function Points({ title, points, color }: { title: string; points?: string[]; co
 }
 
 export default function LearningPage() {
+  const [userId] = useGlobalLearner();
   const [params] = useSearchParams();
   const linkedQuery = params.get('q');
   const linkedConcept = params.get('concept');
@@ -77,49 +79,77 @@ export default function LearningPage() {
   const [searchTopic, setSearchTopic] = useState('ALL');
   const [topics, setTopics] = useState<string[]>([]);
   const [searchFailed, setSearchFailed] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [pathFailed, setPathFailed] = useState(false);
+  const [pathError, setPathError] = useState<string | null>(null);
   const [recsLoading, setRecsLoading] = useState(true);
+  const [recsError, setRecsError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [simError, setSimError] = useState<string | null>(null);
+  const [diagError, setDiagError] = useState<string | null>(null);
+  const [explainError, setExplainError] = useState<string | null>(null);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [submittingQuiz, setSubmittingQuiz] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const [studyTarget, setStudyTarget] = useState<StudyTarget | null>(null);
   const quizRequest = useRef(0);
+  const currentUser = useRef(userId);
+  const recsRequest = useRef(0);
+  const pathRequest = useRef(0);
 
-  const refreshRecommendations = async () => {
+  const refreshRecommendations = async (targetUser = currentUser.current) => {
+    const seq = ++recsRequest.current;
+    const headers = learnerHeaders(targetUser);
+    setRecsError(null);
     try {
       const [recRes, metRes] = await Promise.all([
-        axios.get('/api/learning/behavior-recommendations'),
-        axios.get('/api/learning/recommender-metrics')
+        axios.get('/api/learning/behavior-recommendations', { headers }),
+        axios.get('/api/learning/recommender-metrics', { headers })
       ]);
+      if (currentUser.current !== targetUser || seq !== recsRequest.current) return;
+      if (!recRes.data || typeof recRes.data !== 'object') {
+        setRecsError('Recommendations returned an unexpected empty response.');
+        return;
+      }
       setRecommendations((() => {
-        const all = recRes.data?.recommendations || [];
+        const all = Array.isArray(recRes.data?.recommendations) ? recRes.data.recommendations : [];
         const covered = all.filter((r: any) => (r.resourceCount || 0) > 0 || (r.masteryPct ?? 20) > 20);
         return covered.length > 0 ? covered : all;
       })());
       setTopicReadiness((() => {
-        const all = recRes.data?.topicReadiness || [];
+        const all = Array.isArray(recRes.data?.topicReadiness) ? recRes.data.topicReadiness : [];
         const covered = all.filter((t: any) => (t.coveredCount || 0) > 0 || (t.masteredCount || 0) > 0);
         return covered.length > 0 ? covered : all;
       })());
       setBehaviorEvents(recRes.data?.eventCount || 0);
       setMetrics(metRes.data || null);
     } catch (err) {
+      if (currentUser.current !== targetUser || seq !== recsRequest.current) return;
       console.error(err);
+      setRecsError(reasonOf(err, 'Recommendations could not be loaded. Please try again.'));
     } finally {
-      setRecsLoading(false);
+      if (currentUser.current === targetUser && seq === recsRequest.current) setRecsLoading(false);
     }
   };
 
-  const loadInitial = async () => {
+  const loadInitial = async (targetUser = currentUser.current) => {
     setLoadFailed(false);
+    const headers = learnerHeaders(targetUser);
     axios.get('/api/resources')
-      .then((res) => setTopics([...new Set<string>((res.data || []).map((r: any) => r.topic || 'General'))].sort()))
+      .then((res) => setTopics([...new Set<string>((Array.isArray(res.data) ? res.data : []).map((r: any) => r.topic || 'General'))].sort()))
       .catch(() => {}); // the search then covers all topics
     try {
       const [conceptsRes] = await Promise.all([
-        axios.get('/api/concepts'),
-        refreshRecommendations()
+        axios.get('/api/concepts', { headers }),
+        refreshRecommendations(targetUser)
       ]);
-      const sorted = (conceptsRes.data || []).sort((a: any, b: any) =>
+      if (currentUser.current !== targetUser) return;
+      if (!Array.isArray(conceptsRes.data)) {
+        setLoadFailed(true);
+        return;
+      }
+      const sorted = [...conceptsRes.data].sort((a: any, b: any) =>
         (a.name || '').localeCompare(b.name || '')
       );
       setConcepts(sorted);
@@ -129,14 +159,35 @@ export default function LearningPage() {
         || sorted[0];
       if (defaultTarget) setSelectedConceptId((current) => current || defaultTarget.id);
     } catch (err) {
+      if (currentUser.current !== targetUser) return;
       console.error(err);
       setLoadFailed(true);
     }
   };
 
   useEffect(() => {
-    loadInitial();
-  }, []);
+    currentUser.current = userId;
+    setRecommendations([]);
+    setTopicReadiness([]);
+    setBehaviorEvents(0);
+    setMetrics(null);
+    setPathData(null);
+    setDiagnosis(null);
+    setSimResult(null);
+    setDiagSession(null);
+    setExplainResult(null);
+    setActiveQuiz(null);
+    setQuizResult(null);
+    setRecsError(null);
+    setActionError(null);
+    setSimError(null);
+    setDiagError(null);
+    setExplainError(null);
+    setQuizError(null);
+    setPathError(null);
+    setRecsLoading(true);
+    loadInitial(userId);
+  }, [userId]);
 
   // Links from the quick search and the graph
   const pathRef = useRef<HTMLDivElement>(null);
@@ -150,160 +201,235 @@ export default function LearningPage() {
   }, [linkedQuery]);
 
   const handleMarkMastery = async (conceptId: string, conceptName: string, actionType: 'MARK_MASTERED' | 'MARK_NEEDS_REVIEW') => {
+    const capturedUser = currentUser.current;
+    setActionError(null);
     try {
       await axios.post('/api/learning/behavior', {
         actionType,
         targetId: conceptId,
         targetName: conceptName
-      });
-      refreshRecommendations();
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
+      refreshRecommendations(capturedUser);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setActionError(reasonOf(err, 'Could not update concept status. Please try again.'));
     }
   };
 
   useEffect(() => {
     if (!selectedConceptId) return;
+    const seq = ++pathRequest.current;
+    const capturedUser = userId;
     const fetchPath = async () => {
       setLoadingPath(true);
+      setPathError(null);
       try {
+        const headers = learnerHeaders(capturedUser);
         const [pathRes, diagRes] = await Promise.all([
           axios.get(`/api/learning/path/${selectedConceptId}`, {
             params: {
               pruneMastered,
               maxMinutes: maxMinutes ? Number(maxMinutes) : undefined
-            }
+            },
+            headers
           }),
-          axios.get(`/api/learning/diagnose/${selectedConceptId}`)
+          axios.get(`/api/learning/diagnose/${selectedConceptId}`, { headers })
         ]);
+        if (currentUser.current !== capturedUser || seq !== pathRequest.current) return;
+        if (!pathRes.data || typeof pathRes.data !== 'object') {
+          setPathFailed(true);
+          setPathError('Learning path returned an empty response.');
+          return;
+        }
         setPathData(pathRes.data);
         setDiagnosis(diagRes.data);
         setPathFailed(false);
       } catch (err) {
+        if (currentUser.current !== capturedUser || seq !== pathRequest.current) return;
         console.error(err);
         setPathFailed(true);
+        setPathError(reasonOf(err, 'The path to this concept could not be loaded.'));
       } finally {
-        setLoadingPath(false);
+        if (currentUser.current === capturedUser && seq === pathRequest.current) setLoadingPath(false);
       }
     };
     fetchPath();
-  }, [selectedConceptId, pruneMastered, maxMinutes]);
+  }, [userId, selectedConceptId, pruneMastered, maxMinutes]);
 
   const handleRunSimulation = async (overrideStrategy?: string) => {
+    const capturedUser = currentUser.current;
     setSimulating(true);
+    setSimError(null);
     try {
       const res = await axios.post('/api/learning/simulate', {
         strategy: overrideStrategy || simStrategy,
         dailyMinutes: simMinutes,
         horizonDays: simDays,
         targetConceptId: selectedConceptId || undefined
-      });
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
+      if (!res.data || typeof res.data !== 'object') {
+        setSimError('Simulation returned an empty response.');
+        return;
+      }
       setSimResult(res.data);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setSimError(reasonOf(err, 'The simulation could not be run. Please try again.'));
     } finally {
-      setSimulating(false);
+      if (currentUser.current === capturedUser) setSimulating(false);
     }
   };
 
   const handleStartDiagnostic = async (overrideDomain?: string) => {
+    const capturedUser = currentUser.current;
     const dom = overrideDomain ?? diagDomain;
     setDiagLoading(true);
+    setDiagError(null);
     try {
-      const res = await axios.post('/api/learning/diagnostic-test/start', { domain: dom });
+      const res = await axios.post('/api/learning/diagnostic-test/start', { domain: dom }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
+      if (!res.data || typeof res.data !== 'object') {
+        setDiagError('Pre-test returned an empty response.');
+        return;
+      }
       setDiagSession(res.data);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setDiagError(reasonOf(err, 'Could not start the pre-test. Please try again.'));
     } finally {
-      setDiagLoading(false);
+      if (currentUser.current === capturedUser) setDiagLoading(false);
     }
   };
 
   const handleAnswerDiagnostic = async (pickedIdx: number) => {
     if (!diagSession?.sessionId || !diagSession?.question) return;
+    const capturedUser = currentUser.current;
     setDiagLoading(true);
+    setDiagError(null);
     try {
       const res = await axios.post('/api/learning/diagnostic-test/answer', {
         sessionId: diagSession.sessionId,
         stepNumber: diagSession.stepNumber,
         selectedIndex: pickedIdx
-      });
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
       setDiagSession(res.data);
       if (res.data?.done) {
-        refreshRecommendations();
+        refreshRecommendations(capturedUser);
       }
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setDiagError(reasonOf(err, 'Could not record that answer. Please try again.'));
     } finally {
-      setDiagLoading(false);
+      if (currentUser.current === capturedUser) setDiagLoading(false);
     }
   };
 
   const handleSubmitExplanation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!explainTarget || explainText.trim().length < 3) return;
+    const capturedUser = currentUser.current;
     setExplaining(true);
+    setExplainError(null);
     try {
       const res = await axios.post(`/api/learning/concepts/${explainTarget.id}/verify-explanation`, {
         explanation: explainText.trim()
-      });
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
+      if (!res.data?.verification) {
+        setExplainError('Verification returned an empty response.');
+        return;
+      }
       setExplainResult(res.data);
-      refreshRecommendations();
+      refreshRecommendations(capturedUser);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setExplainError(reasonOf(err, 'Could not check your explanation. Please try again.'));
     } finally {
-      setExplaining(false);
+      if (currentUser.current === capturedUser) setExplaining(false);
     }
   };
 
   const handleAcceptRecommendation = async (rec: any, rankIdx: number) => {
+    const capturedUser = currentUser.current;
     setSelectedConceptId(rec.id);
+    setActionError(null);
     try {
       await axios.post('/api/learning/behavior', {
         actionType: 'REC_ACCEPTED',
         targetId: rec.id,
         targetName: rec.channel || 'ZPD_FRONTIER',
         queryText: String(rankIdx + 1)
-      });
-      refreshRecommendations();
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
+      refreshRecommendations(capturedUser);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setActionError(reasonOf(err, 'Could not record recommendation feedback.'));
     }
   };
 
   const handleOpenMicroQuiz = async (conceptId: string, conceptName: string) => {
+    const capturedUser = currentUser.current;
     const request = ++quizRequest.current;
     setLoadingQuiz(true);
     setQuizAnswers({});
     setQuizResult(null);
+    setQuizError(null);
     setActiveQuiz({ conceptId, conceptName, questions: [] });
     try {
-      const res = await axios.post(`/api/learning/concepts/${conceptId}/micro-quiz`);
-      if (request !== quizRequest.current) return; // closed meanwhile
+      const res = await axios.post(`/api/learning/concepts/${conceptId}/micro-quiz`, {}, { headers: learnerHeaders(capturedUser) });
+      if (request !== quizRequest.current || currentUser.current !== capturedUser) return; // closed or switched meanwhile
       setActiveQuiz(res.data?.questions?.length ? res.data : { conceptId, conceptName, questions: [] });
     } catch (err) {
       console.error(err);
-      if (request === quizRequest.current) setActiveQuiz({ conceptId, conceptName, questions: [], failed: true });
+      if (request === quizRequest.current && currentUser.current === capturedUser) {
+        setActiveQuiz({ conceptId, conceptName, questions: [], failed: true });
+        setQuizError(reasonOf(err, 'The questions could not be made. Close this and try again.'));
+      }
     } finally {
-      if (request === quizRequest.current) setLoadingQuiz(false);
+      if (request === quizRequest.current && currentUser.current === capturedUser) setLoadingQuiz(false);
     }
   };
 
   const closeQuiz = () => {
     quizRequest.current++;
     setLoadingQuiz(false);
+    setSubmittingQuiz(false);
     setActiveQuiz(null);
     setQuizResult(null);
+    setQuizError(null);
   };
 
   const openExplain = (id: string, name: string) => {
     setExplainTarget({ id, name });
     setExplainText('');
     setExplainResult(null);
+    setExplainError(null);
   };
 
   const handleSubmitMicroQuiz = async () => {
     if (!activeQuiz || !activeQuiz.questions?.length) return;
+    if (!activeQuiz.attemptId) {
+      setQuizError('This quiz is missing a valid attempt ID and cannot be graded.');
+      return;
+    }
+    const unanswered = activeQuiz.questions.some((_: any, idx: number) => typeof quizAnswers[idx] !== 'number');
+    if (unanswered) {
+      setQuizError('Answer every question before submitting.');
+      return;
+    }
+    const capturedUser = currentUser.current;
+    setSubmittingQuiz(true);
+    setQuizError(null);
     let correct = 0;
     activeQuiz.questions.forEach((q: any, idx: number) => {
       if (quizAnswers[idx] === q.correctIndex) correct++;
@@ -311,31 +437,47 @@ export default function LearningPage() {
     try {
       const res = await axios.post(`/api/learning/concepts/${activeQuiz.conceptId}/quiz-submit`, {
         attemptId: activeQuiz.attemptId,
-        answers: activeQuiz.questions.map((_: any, idx: number) => quizAnswers[idx] ?? null)
-      });
+        answers: activeQuiz.questions.map((_: any, idx: number) => quizAnswers[idx])
+      }, { headers: learnerHeaders(capturedUser) });
+      if (currentUser.current !== capturedUser) return;
       setQuizResult({ correct, total: activeQuiz.questions.length, state: res.data });
-      refreshRecommendations();
+      refreshRecommendations(capturedUser);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
+      setQuizError(reasonOf(err, 'Could not submit your quiz answers. Please try again.'));
+    } finally {
+      if (currentUser.current === capturedUser) setSubmittingQuiz(false);
     }
   };
 
   const runSearch = async (qText: string) => {
     const trimmed = qText.trim();
     if (!trimmed) return;
+    const capturedUser = currentUser.current;
     setQuery(trimmed);
     setSearching(true);
     setSearchFailed(false);
+    setSearchError(null);
     try {
       const res = await axios.get('/api/learning/search', {
-        params: { q: trimmed, topic: searchTopic !== 'ALL' ? searchTopic : undefined }
+        params: { q: trimmed, topic: searchTopic !== 'ALL' ? searchTopic : undefined },
+        headers: learnerHeaders(capturedUser)
       });
+      if (currentUser.current !== capturedUser) return;
+      if (!res.data || typeof res.data !== 'object') {
+        setSearchFailed(true);
+        setSearchError('Search returned an empty response.');
+        return;
+      }
       setSearchResults(res.data);
     } catch (err) {
+      if (currentUser.current !== capturedUser) return;
       console.error(err);
       setSearchFailed(true);
+      setSearchError(reasonOf(err, 'The search did not work. Check that the backend is running, then try again.'));
     } finally {
-      setSearching(false);
+      if (currentUser.current === capturedUser) setSearching(false);
     }
   };
 
@@ -407,7 +549,7 @@ export default function LearningPage() {
             <button type="submit" disabled={searching || !query.trim()} className="btn-primary !h-9">{searching && <Spinner />}{searching ? 'Searching' : 'Ask'}</button>
           </div>
         </form>
-        {searchFailed && <Notice tone="risk" icon={CircleAlert} role="alert" className="mt-4">The search did not work. Check that the backend is running, then try again.</Notice>}
+        {searchFailed && <Notice tone="risk" icon={CircleAlert} role="alert" className="mt-4">{searchError || 'The search did not work. Check that the backend is running, then try again.'}</Notice>}
         {searching && !searchResults && <div className="mt-6"><Skeleton rows={3} className="h-16" /></div>}
         {searchResults && (
           <div className={`mt-6 transition-opacity duration-150 ${searching ? 'opacity-50' : ''}`}>
@@ -419,7 +561,8 @@ export default function LearningPage() {
         )}
       </section>
 
-      {loadFailed && <LoadError what="Your concepts" onRetry={loadInitial} />}
+      {loadFailed && <LoadError what="Your concepts" onRetry={() => loadInitial(userId)} />}
+      {actionError && <Notice tone="risk" icon={CircleAlert} role="alert">{actionError}</Notice>}
 
       <div className="grid items-start gap-6 lg:grid-cols-12">
         {/* Prerequisite learning path */}
@@ -447,7 +590,7 @@ export default function LearningPage() {
               </label>
             </div>
 
-            {pathFailed && <Notice tone="risk" icon={CircleAlert} role="alert" className="mt-4">The path to this concept could not be loaded.</Notice>}
+            {pathFailed && <Notice tone="risk" icon={CircleAlert} role="alert" className="mt-4">{pathError || 'The path to this concept could not be loaded.'}</Notice>}
 
             {pathData && !pathFailed && (
               <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -553,6 +696,7 @@ export default function LearningPage() {
             icon={Sparkles} title="Recommended next" hint="From your searches, what you looked at in the graph, and which prerequisites you know."
             action={<span className="text-xs tabular-nums text-ink-3">{behaviorEvents} signals</span>}
           >
+            {recsError && <Notice tone="risk" icon={CircleAlert} role="alert" className="mb-4">{recsError}</Notice>}
             {recsLoading ? <Skeleton rows={4} className="h-24" /> : recommendations.length === 0 ? (
               <EmptyState icon={Sparkles} title="No recommendations">Either everything is mastered, or there is nothing to go by yet.</EmptyState>
             ) : (
@@ -634,6 +778,7 @@ export default function LearningPage() {
           </Labeled>
         </div>
 
+        {simError && <Notice tone="risk" icon={CircleAlert} role="alert" className="mt-4">{simError}</Notice>}
         {simResult && (
           <div className="mt-6 space-y-6">
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
@@ -668,7 +813,7 @@ export default function LearningPage() {
           {loadingQuiz ? (
             <><p role="status" className="text-[13px] text-ink-2">Writing questions from your notes</p><Skeleton rows={3} className="h-24" /></>
           ) : activeQuiz.failed ? (
-            <Notice tone="risk" icon={CircleAlert} role="alert">The questions could not be made. Close this and try again.</Notice>
+            <Notice tone="risk" icon={CircleAlert} role="alert">{quizError || 'The questions could not be made. Close this and try again.'}</Notice>
           ) : activeQuiz.questions.length === 0 ? (
             <EmptyState icon={BookOpen} title="No material on this concept yet" action={<Link to="/resources?upload=1" className="btn-primary">Add material</Link>}>Questions are made from passages in your library.</EmptyState>
           ) : (
@@ -688,7 +833,8 @@ export default function LearningPage() {
                   {quizResult && <p className="text-[13px] leading-relaxed text-ink-2">{q.explanation} <span className="text-ink-3">({q.resourceTitle}, p. {q.pageNumber})</span></p>}
                 </div>
               ))}
-              {!quizResult ? <button onClick={handleSubmitMicroQuiz} className="btn-primary w-full">Submit my answers</button> : (
+              {quizError && <Notice tone="risk" icon={CircleAlert} role="alert">{quizError}</Notice>}
+              {!quizResult ? <button onClick={handleSubmitMicroQuiz} disabled={submittingQuiz} className="btn-primary w-full">{submittingQuiz && <Spinner />}{submittingQuiz ? 'Submitting' : 'Submit my answers'}</button> : (
                 <Notice tone={quizResult.correct === quizResult.total ? 'ok' : 'warn'} role="status" title={`${quizResult.correct} of ${quizResult.total} correct`}>
                   Mastery is now <span className="mono-metric">{quizResult.state?.masteryPct}%</span>, recall <span className="mono-metric">{quizResult.state?.retrievabilityPct}%</span>.
                   {quizResult.state?.flaggedUpstreamPrerequisites?.length > 0 && <p className="mt-1">Worth another look first: {quizResult.state.flaggedUpstreamPrerequisites.join(', ')}</p>}
@@ -700,7 +846,8 @@ export default function LearningPage() {
       )}
 
       {diagOpen && (
-        <Modal title="Calibrate what you know" onClose={() => { setDiagOpen(false); setDiagSession(null); }}>
+        <Modal title="Calibrate what you know" onClose={() => { setDiagOpen(false); setDiagSession(null); setDiagError(null); }}>
+          {diagError && <Notice tone="risk" icon={CircleAlert} role="alert">{diagError}</Notice>}
           {diagLoading ? <div className="flex items-center gap-2 py-6 text-[13px] text-ink-2" role="status"><Spinner /> Finding the next question</div>
           : !diagSession ? (
             <>
@@ -742,6 +889,7 @@ export default function LearningPage() {
             <textarea rows={4} autoFocus aria-label={`Explain ${explainTarget.name}`} value={explainText} onChange={(e) => setExplainText(e.target.value)} className="field !text-[15px]" />
             <button type="submit" disabled={explaining || explainText.trim().length < 3} className="btn-primary w-full">{explaining && <Spinner />}{explaining ? 'Checking against your material' : 'Check my explanation'}</button>
           </form>
+          {explainError && <Notice tone="risk" icon={CircleAlert} role="alert">{explainError}</Notice>}
           {explainResult?.verification && (
             <div role="status" className="space-y-4 border-t pt-4">
               <div className="text-[15px] font-semibold">{humanize(explainResult.verification.verdict)}</div>

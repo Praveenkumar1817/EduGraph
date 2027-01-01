@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.chunk.service;
 
+import com.project.knowledgegraph.learning.service.GraphMetricsService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -20,18 +21,28 @@ public class ChunkTagger {
     private final Neo4jClient neo4jClient;
     private final TransactionTemplate transaction;
     private final AiServiceClient aiServiceClient;
+    private final GraphMetricsService graphMetricsService;
 
     /** For concepts that all have an embedding already. */
-    public ChunkTagger(Neo4jClient neo4jClient, PlatformTransactionManager transactionManager) {
-        this(neo4jClient, transactionManager, null);
+    public ChunkTagger(Neo4jClient neo4jClient, @Qualifier("neo4jTransactionManager") PlatformTransactionManager transactionManager) {
+        this(neo4jClient, transactionManager, null, null);
+    }
+
+    public ChunkTagger(Neo4jClient neo4jClient, @Qualifier("neo4jTransactionManager") PlatformTransactionManager transactionManager,
+                       AiServiceClient aiServiceClient) {
+        this(neo4jClient, transactionManager, aiServiceClient, null);
     }
 
     @Autowired
-    public ChunkTagger(Neo4jClient neo4jClient, @Qualifier("neo4jTransactionManager") PlatformTransactionManager transactionManager,
-                       AiServiceClient aiServiceClient) {
-        this.aiServiceClient = aiServiceClient;
+    public ChunkTagger(
+            Neo4jClient neo4jClient,
+            @Qualifier("neo4jTransactionManager") PlatformTransactionManager transactionManager,
+            AiServiceClient aiServiceClient,
+            GraphMetricsService graphMetricsService) {
         this.neo4jClient = neo4jClient;
         this.transaction = new TransactionTemplate(transactionManager);
+        this.aiServiceClient = aiServiceClient;
+        this.graphMetricsService = graphMetricsService;
     }
 
     /** @return how many concepts the stored passage was linked to */
@@ -111,6 +122,16 @@ public class ChunkTagger {
     }
 
     private List<ConceptMatcher.Candidate> candidates(String chunkId) {
+        if (graphMetricsService != null) {
+            Long missingCount = neo4jClient.query("""
+                    MATCH (c:Concept)
+                    WHERE c.embedding IS NULL AND coalesce(c.status, 'VERIFIED') = 'VERIFIED'
+                    RETURN count(c)
+                    """).fetchAs(Long.class).one().orElse(0L);
+            if (missingCount > 0) {
+                graphMetricsService.ensureConceptEmbeddings();
+            }
+        }
         return List.copyOf(neo4jClient.query("""
                 MATCH (ch:Chunk {id: $id}), (c:Concept)
                 WHERE ch.embedding IS NOT NULL AND c.embedding IS NOT NULL AND coalesce(c.status, 'VERIFIED') = 'VERIFIED'

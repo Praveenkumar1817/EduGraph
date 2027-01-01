@@ -1,14 +1,14 @@
-import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { LOCAL_LEARNER_ID } from '../auth';
 
 interface Shell {
   /** Where the header of the shell takes the actions of a page */
   actions: HTMLElement | null;
   learner: string;
-  setLearner: (learner: string | null) => void;
 }
 
-export const ShellContext = createContext<Shell>({ actions: null, learner: 'default-user', setLearner: () => {} });
+export const ShellContext = createContext<Shell>({ actions: null, learner: LOCAL_LEARNER_ID });
 
 /** Puts the actions of a page into the header. */
 export function HeaderActions({ children }: { children: ReactNode }) {
@@ -16,15 +16,10 @@ export function HeaderActions({ children }: { children: ReactNode }) {
   return actions && createPortal(children, actions);
 }
 
-/** Tells the shell whose data the page shows, for as long as the page is open. */
-export function useShellLearner(learner: string) {
-  const { setLearner } = useContext(ShellContext);
-  useEffect(() => {
-    setLearner(learner);
-  }, [learner, setLearner]);
-}
+const noop = () => {};
 
+/** Stable single-learner identity shared across all student modules. */
 export function useGlobalLearner(): [string, (id: string) => void] {
-  const { learner, setLearner } = useContext(ShellContext);
-  return [learner, (id: string) => setLearner(id)];
+  const { learner } = useContext(ShellContext);
+  return [learner || LOCAL_LEARNER_ID, noop];
 }

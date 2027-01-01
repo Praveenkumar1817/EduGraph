@@ -4,6 +4,7 @@ import {
   CircleAlert, CircleCheck, Download, FileCheck2, GraduationCap, Layers, Lock, Plus, Printer, Quote, Scale, Trash2, TriangleAlert, UploadCloud,
 } from 'lucide-react';
 import { HeaderActions } from '../components/shell';
+import { facultyHeaders } from '../auth';
 import {
   Badge, Card, ConfirmModal, Count, EmptyState, Kpi, Labeled, LoadError, Meter, Modal, Notice, Page, RadialRing, reasonOf, Skeleton, Spinner, StatusBadge, toneOf, type Tone,
 } from '../components/kit';
@@ -64,7 +65,7 @@ export default function GovernanceStudio() {
 
   const loadCourses = async (selectId?: string) => {
     try {
-      const res = await axios.get('/api/governance/courses');
+      const res = await axios.get('/api/governance/courses', { headers: facultyHeaders() });
       const list = res.data || [];
       setCourses(list);
       if (selectId) {
@@ -86,7 +87,7 @@ export default function GovernanceStudio() {
     }
     setLoading(true);
     try {
-      const res = await axios.get(`/api/governance/courses/${cid}`);
+      const res = await axios.get(`/api/governance/courses/${cid}`, { headers: facultyHeaders() });
       setCourseDetails(res.data);
     } catch (err) {
       console.error(err);
@@ -120,7 +121,7 @@ export default function GovernanceStudio() {
         fd.append('file', syllabusFileRef.current.files[0]);
       }
       const res = await axios.post('/api/governance/syllabus', fd, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { ...facultyHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       setShowNewCourse(false);
       setCourseName('');
@@ -146,7 +147,7 @@ export default function GovernanceStudio() {
       fd.append('section', sectionLabel);
       fd.append('file', materialFileRef.current.files[0]);
       const res = await axios.post(`/api/governance/courses/${selectedCourseId}/materials`, fd, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { ...facultyHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       setCourseDetails(res.data);
       if (materialFileRef.current) materialFileRef.current.value = '';
@@ -172,7 +173,7 @@ export default function GovernanceStudio() {
         fd.append('file', examFileRef.current.files[0]);
       }
       const res = await axios.post(`/api/governance/courses/${selectedCourseId}/audit-exam`, fd, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { ...facultyHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       setAuditResult(res.data);
     } catch (err) {
@@ -189,7 +190,7 @@ export default function GovernanceStudio() {
     setPendingConfirm(null);
     if (action.kind === 'course') {
       try {
-        await axios.delete(`/api/governance/courses/${action.courseId}`);
+        await axios.delete(`/api/governance/courses/${action.courseId}`, { headers: facultyHeaders() });
         setSelectedCourseId('');
         setCourseDetails(null);
         loadCourses();
@@ -203,7 +204,8 @@ export default function GovernanceStudio() {
     setLoading(true);
     try {
       const res = await axios.delete(`/api/governance/courses/${selectedCourseId}/materials`, {
-        params: { fileName: action.fileName, section: action.section }
+        params: { fileName: action.fileName, section: action.section },
+        headers: facultyHeaders(),
       });
       setCourseDetails(res.data);
       loadCourses();
@@ -227,7 +229,7 @@ export default function GovernanceStudio() {
         'Unit 1: Process Management, Threads, CPU Scheduling\nUnit 2: Process Synchronization, Mutex, Semaphores\nUnit 3: Deadlocks, Prevention, Bankers Algorithm'
       );
       const res = await axios.post('/api/governance/syllabus', fd, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { ...facultyHeaders(), 'Content-Type': 'multipart/form-data' }
       });
       const cid = res.data?.course?.id;
       await loadCourses(cid);
@@ -241,7 +243,7 @@ export default function GovernanceStudio() {
         const examFd = new FormData();
         examFd.append('examText', sampleExam);
         const auditRes = await axios.post(`/api/governance/courses/${cid}/audit-exam`, examFd, {
-          headers: { 'Content-Type': 'multipart/form-data' }
+          headers: { ...facultyHeaders(), 'Content-Type': 'multipart/form-data' }
         });
         setAuditResult(auditRes.data);
       }

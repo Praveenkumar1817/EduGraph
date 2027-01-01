@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import axios from 'axios';
-import { ArrowRight, ChevronDown, ExternalLink, FileText, Network, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, CircleCheck, ExternalLink, FileText, Network, RefreshCw, X } from 'lucide-react';
 import { HeaderActions } from '../components/shell';
-import { Badge, Card, ConfirmModal, Count, EmptyState, LoadError, Notice, Page, reasonOf, Skeleton } from '../components/kit';
+import { Badge, Card, ConfirmModal, Count, EmptyState, LoadError, Notice, Page, reasonOf, Skeleton, Spinner } from '../components/kit';
 import { FileTypeBadge } from '../components/FileTypeBadge';
 
 /** A prerequisite that was added to the graph because this resource tells of it */
@@ -20,6 +20,8 @@ export default function ResourceDetails() {
   const [learned, setLearned] = useState<LearnedPrerequisite[]>([]);
   const [removing, setRemoving] = useState<LearnedPrerequisite | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retagging, setRetagging] = useState(false);
+  const [retagNotice, setRetagNotice] = useState<string | null>(null);
 
   const fetchStructure = useCallback(async () => {
     setLoading(true);
@@ -65,6 +67,25 @@ export default function ResourceDetails() {
       pageRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [loading, requestedPage, data]);
+
+  const handleRetag = async () => {
+    if (!id || retagging) return;
+    setRetagging(true);
+    setError(null);
+    setRetagNotice(null);
+    try {
+      const res = await axios.post(`/api/resources/${id}/retag`);
+      const chunks = res.data?.chunks ?? 0;
+      const before = res.data?.linksBefore ?? 0;
+      const after = res.data?.linksAfter ?? 0;
+      setRetagNotice(`Re-tagged ${chunks} passages (${before} -> ${after} concept links).`);
+      await fetchStructure();
+    } catch (err) {
+      setError(reasonOf(err, 'Could not re-tag resource concepts. Please try again.'));
+    } finally {
+      setRetagging(false);
+    }
+  };
 
   if (loading) return <Page><Skeleton rows={4} className="h-32" /></Page>;
 
@@ -149,6 +170,7 @@ export default function ResourceDetails() {
 
         <div className="min-w-0 space-y-6 lg:sticky lg:top-6 lg:col-span-4">
         {error && <Notice tone="risk" role="alert">{error}</Notice>}
+        {retagNotice && <Notice tone="ok" icon={CircleCheck} role="status">{retagNotice}</Notice>}
         {learned.length > 0 && (
           <Card title={<>Prerequisites found here <Count>{learned.length}</Count></>} hint="Added to your graph because this material says so.">
             <ul className="-mb-2 divide-y">
@@ -164,7 +186,14 @@ export default function ResourceDetails() {
             </ul>
           </Card>
         )}
-        <Card title={<>Covered concepts <Count>{r.concepts?.length ?? 0}</Count></>}>
+        <Card
+          title={<>Covered concepts <Count>{r.concepts?.length ?? 0}</Count></>}
+          action={
+            <button type="button" onClick={handleRetag} disabled={retagging} className="btn-secondary btn-sm">
+              {retagging ? <Spinner /> : <RefreshCw className="h-3.5 w-3.5" />} Re-tag concepts
+            </button>
+          }
+        >
           {r.concepts?.length > 0 ? (
             <ul className="-mx-2 -mb-2 max-h-[60vh] overflow-y-auto">
               {r.concepts.map((c: any) => (

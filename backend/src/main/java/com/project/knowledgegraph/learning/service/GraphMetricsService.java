@@ -1,5 +1,7 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.resource.service.AiServiceClient;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
@@ -7,9 +9,14 @@ import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 
 /**
- * Maintains Neo4j schema migrations (ConceptState, PREREQUISITE_OF weights)
+ * Maintains Neo4j schema migrations (ConceptState, PREREQUISITE_OF weights),
+ * ensures concept embeddings exist for chunk tagging,
  * and caches downstreamUnlockCount & estimatedMinutes on :Concept nodes.
  */
 @Service
@@ -18,9 +25,16 @@ public class GraphMetricsService {
     public static final String DEFAULT_USER_ID = "default-user";
 
     private final Neo4jClient neo4jClient;
+    private final AiServiceClient aiServiceClient;
 
     public GraphMetricsService(Neo4jClient neo4jClient) {
+        this(neo4jClient, null);
+    }
+
+    @Autowired
+    public GraphMetricsService(Neo4jClient neo4jClient, AiServiceClient aiServiceClient) {
         this.neo4jClient = neo4jClient;
+        this.aiServiceClient = aiServiceClient;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -28,10 +42,53 @@ public class GraphMetricsService {
     public void initializeSchemaAndMetrics() {
         try {
             migrateSchema();
+            ensureConceptEmbeddings();
             refreshGraphMetrics();
         } catch (Exception e) {
             System.err.println("GraphMetricsService startup migration skipped: " + e.getMessage());
         }
+    }
+
+    /** Backfills 384-d embeddings on any :Concept node missing them so ChunkTagger can link uploaded materials. */
+    public int ensureConceptEmbeddings() {
+        if (aiServiceClient == null) return 0;
+        Collection<Map<String, Object>> missing = neo4jClient.query("""
+                MATCH (c:Concept)
+                WHERE c.embedding IS NULL AND trim(coalesce(c.name, '')) <> ''
+                RETURN c.id AS id, c.name AS name, coalesce(c.description, '') AS description
+                ORDER BY c.id
+                """).fetch().all();
+        if (missing.isEmpty()) return 0;
+
+        List<String> ids = new ArrayList<>(missing.size());
+        List<String> texts = new ArrayList<>(missing.size());
+        for (Map<String, Object> row : missing) {
+            String name = String.valueOf(row.get("name")).trim();
+            String desc = String.valueOf(row.get("description")).trim();
+            ids.add(String.valueOf(row.get("id")));
+            texts.add(desc.isEmpty() ? name : name + ": " + desc);
+        }
+
+        List<List<Double>> vectors = aiServiceClient.generateBatchEmbeddings(texts);
+        if (vectors == null || vectors.size() != ids.size()) return 0;
+
+        List<Map<String, Object>> updates = new ArrayList<>(ids.size());
+        for (int i = 0; i < ids.size(); i++) {
+            List<Double> vec = vectors.get(i);
+            if (vec != null && !vec.isEmpty()) {
+                updates.add(Map.of("id", ids.get(i), "embedding", vec));
+            }
+        }
+        if (updates.isEmpty()) return 0;
+
+        neo4jClient.query("""
+                UNWIND $updates AS u
+                MATCH (c:Concept {id: u.id})
+                SET c.embedding = u.embedding
+                """)
+                .bind(updates).to("updates")
+                .run();
+        return updates.size();
     }
 
     public void migrateSchema() {

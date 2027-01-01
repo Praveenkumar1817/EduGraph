@@ -9,7 +9,6 @@ import org.springframework.web.bind.annotation.*;
 /** "Explain in your own words" for an active learning session. */
 @RestController
 @RequestMapping("/api/learning/sessions")
-@CrossOrigin(origins = "*")
 public class FeynmanController {
 
     private final FeynmanTeachBackService teachBackService;

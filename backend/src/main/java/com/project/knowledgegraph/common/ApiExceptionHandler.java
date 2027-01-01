@@ -1,12 +1,16 @@
 package com.project.knowledgegraph.common;
 
+import com.project.knowledgegraph.analysis.controller.KnowledgeAnalysisController;
 import com.project.knowledgegraph.auth.AuthException;
+import com.project.knowledgegraph.concept.controller.ConceptController;
+import com.project.knowledgegraph.curriculum.controller.CurriculumController;
 import com.project.knowledgegraph.governance.controller.ExamGovernanceController;
 import com.project.knowledgegraph.intelligence.controller.AutonomousIntelligenceController;
 import com.project.knowledgegraph.intelligence.controller.FeynmanController;
 import com.project.knowledgegraph.interview.controller.InterviewController;
 import com.project.knowledgegraph.learning.controller.LearningController;
 import com.project.knowledgegraph.placement.controller.PlacementController;
+import com.project.knowledgegraph.resource.controller.ResourceController;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -15,10 +19,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
 
-/** Error responses of the guarded APIs. */
+/** Error responses across API controllers. */
 @RestControllerAdvice(assignableTypes = {
         AutonomousIntelligenceController.class, LearningController.class, ExamGovernanceController.class,
-        FeynmanController.class, InterviewController.class, PlacementController.class})
+        FeynmanController.class, InterviewController.class, PlacementController.class,
+        KnowledgeAnalysisController.class, ResourceController.class, CurriculumController.class, ConceptController.class})
 public class ApiExceptionHandler {
 
     @ExceptionHandler(ResourceNotFoundException.class)

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import axios from 'axios';
 import { Link } from 'react-router-dom';
 import { ChevronDown, CircleX, Hourglass, LockOpen, type LucideIcon } from 'lucide-react';
 import { Badge, Card, Count, Kpi, LoadError } from './kit';
+import { useGlobalLearner } from './shell';
+import { learnerHeaders } from '../auth';
 import type { ConceptNode } from '../learning/concepts';
 import { openMisconceptions } from '../learning/feynman';
 import { RISK_STYLE } from '../learning/nodeStyle';
@@ -42,24 +44,45 @@ export default function LearningOutlook({ version, children }: {
   /** What the page shows between the numbers and the details */
   children?: ReactNode;
 }) {
+  const [userId] = useGlobalLearner();
   const [concepts, setConcepts] = useState<ConceptNode[] | null>(null);
   const [memories, setMemories] = useState<{ memoryType: string }[] | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
+  const currentUser = useRef(userId);
+  const lastLoadedUser = useRef(userId);
 
   useEffect(() => {
     let current = true;
-    Promise.allSettled([axios.get('/api/concepts'), axios.get('/api/intelligence/memory')]).then(([conceptResult, memoryResult]) => {
-      if (!current) return;
+    currentUser.current = userId;
+    if (lastLoadedUser.current !== userId) {
+      lastLoadedUser.current = userId;
+      setConcepts(null);
+      setMemories(null);
+      setWatchlistOpen(false);
+    }
+    setFailed(false);
+    const headers = learnerHeaders(userId);
+    Promise.allSettled([
+      axios.get('/api/concepts', { headers }),
+      axios.get('/api/intelligence/memory', { headers }),
+    ]).then(([conceptResult, memoryResult]) => {
+      if (!current || currentUser.current !== userId) return;
       setNow(Date.now());
-      if (conceptResult.status === 'fulfilled') setConcepts(conceptResult.value.data);
-      setFailed(conceptResult.status === 'rejected');
-      setMemories(memoryResult.status === 'fulfilled' ? memoryResult.value.data : null);
+      const validConcepts = conceptResult.status === 'fulfilled' && Array.isArray(conceptResult.value.data);
+      if (validConcepts) {
+        setConcepts(conceptResult.value.data);
+        setFailed(false);
+      } else {
+        setConcepts(null);
+        setFailed(true);
+      }
+      setMemories(memoryResult.status === 'fulfilled' && Array.isArray(memoryResult.value.data) ? memoryResult.value.data : null);
     });
     return () => { current = false; };
-  }, [version, attempt]);
+  }, [userId, version, attempt]);
 
   const studiedConcepts = useMemo(() => {
     if (!concepts) return null;

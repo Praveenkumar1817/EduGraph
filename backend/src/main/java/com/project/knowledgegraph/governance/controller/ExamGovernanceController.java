@@ -13,7 +13,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/governance")
-@CrossOrigin(origins = "*")
 public class ExamGovernanceController {
 
     private final ExamGovernanceService governanceService;

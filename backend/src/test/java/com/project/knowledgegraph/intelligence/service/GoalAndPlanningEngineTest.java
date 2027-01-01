@@ -132,6 +132,25 @@ class GoalAndPlanningEngineTest {
     }
 
     /** Plans v1, v2, ... with the given statuses. */
+    @Test
+    void emptyTargetConceptIdsCsvPassesEmptyListAndScopesByTargetIdsWhenPresent() {
+        List<Map<String, Object>> captured = new ArrayList<>();
+        GoalAndPlanningEngine scopedEngine = new GoalAndPlanningEngine(
+                StubNeo4jClient.answering((cypher, params) -> {
+                    if (cypher.contains("AS topoDepth")) {
+                        captured.add(Map.copyOf(params));
+                    }
+                    return graph;
+                }), goalRepo, planRepo, itemRepo);
+
+        graph.add(concept("c1", "Array", 10, 0));
+        scopedEngine.createGoalAndPlan("u1", "Exam", "", "DSA", LocalDate.now().plusDays(5), 30, "HIGH", List.of());
+        assertEquals(List.of(), captured.get(0).get("targetIds"));
+
+        scopedEngine.createGoalAndPlan("u1", "Targeted", "", "DSA", LocalDate.now().plusDays(5), 30, "HIGH", List.of("c1"));
+        assertEquals(List.of("c1"), captured.get(1).get("targetIds"));
+    }
+
     private LearningGoal goalWithPlans(String... statuses) {
         LearningGoal goal = new LearningGoal();
         goal.setUserId("u1");

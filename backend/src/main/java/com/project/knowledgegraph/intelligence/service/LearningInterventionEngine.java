@@ -143,6 +143,9 @@ public class LearningInterventionEngine {
         }
 
         Map<String, Object> quiz = learningService.generateConceptMicroQuiz(conceptId);
+        if (AnswerKey.ofQuiz(quiz).questions().isEmpty()) {
+            quiz = buildConceptFallbackQuiz(conceptId, cname, domain, String.valueOf(conceptRow.get("description")));
+        }
 
         LearningIntervention intervention = new LearningIntervention();
         intervention.setUserId(userId);
@@ -177,6 +180,48 @@ public class LearningInterventionEngine {
             out.put("studyGuide", studyGuideService.buildStudyGuide(userId, conceptId));
         }
         return out;
+    }
+
+    private Map<String, Object> buildConceptFallbackQuiz(String conceptId, String conceptName, String domain, String description) {
+        List<String> distractors = new ArrayList<>();
+        for (Map<String, Object> row : neo4jClient.query("""
+                MATCH (other:Concept)
+                WHERE other.id <> $cid AND trim(coalesce(other.name, '')) <> ''
+                RETURN other.name AS name
+                ORDER BY CASE WHEN coalesce(other.domain, 'General') = $dom THEN 0 ELSE 1 END, other.name ASC
+                LIMIT 3
+                """)
+                .bind(conceptId).to("cid")
+                .bind(domain).to("dom")
+                .fetch()
+                .all()) {
+            if (row.get("name") != null) {
+                distractors.add(String.valueOf(row.get("name")));
+            }
+        }
+        while (distractors.size() < 3) {
+            distractors.add("Unrelated Concept " + (distractors.size() + 1));
+        }
+
+        int correctIdx = Math.abs(conceptName.hashCode()) % 4;
+        List<String> options = new ArrayList<>(distractors);
+        options.add(correctIdx, conceptName);
+
+        String cleanDesc = (description != null && !description.isBlank())
+                ? description.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(conceptName) + "\\b", "_____")
+                : "a core topic in " + domain;
+
+        Map<String, Object> question = new LinkedHashMap<>();
+        question.put("question", "Which " + domain + " concept is described as: \"" + cleanDesc + "\"?");
+        question.put("options", options);
+        question.put("correctIndex", correctIdx);
+        question.put("explanation", conceptName + ": " + (description != null && !description.isBlank() ? description : domain));
+
+        Map<String, Object> quiz = new LinkedHashMap<>();
+        quiz.put("conceptId", conceptId);
+        quiz.put("conceptName", conceptName);
+        quiz.put("questions", List.of(question));
+        return quiz;
     }
 
     private String toJson(Object value) {

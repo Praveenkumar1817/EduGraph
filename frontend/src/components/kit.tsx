@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { CircleAlert, Loader2, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { ChevronRight, CircleAlert, Loader2, X, type LucideIcon } from 'lucide-react';
+import { buttonClasses, type ButtonSize, type ButtonVariant } from './ui';
 
 /* The components that every page is made of. */
 
@@ -238,11 +240,39 @@ export function Modal({ title, onClose, children, wide }: { title: ReactNode; on
   );
 }
 
-/** What to tell the user when an action failed: the reason of the server if it gave one. */
+function cleanClientReason(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 240) return null;
+  if (/<!doctype|<html|Exception:|NullPointer|RuntimeException|^\s*at\s+/im.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** What to tell the user when an action failed: network errors, HTTP 400/401/403/500 safely without stack traces. */
 export function reasonOf(error: unknown, fallback: string): string {
-  const response = (error as { response?: { status?: number; data?: { error?: unknown } } } | null)?.response;
-  const reason = response?.data?.error;
-  return typeof reason === 'string' && response?.status !== 500 ? reason : fallback;
+  const errObj = error as {
+    response?: { status?: number; data?: unknown };
+    request?: unknown;
+    message?: string;
+    isAxiosError?: boolean;
+  } | null;
+  const response = errObj?.response;
+  if (!response) {
+    if (errObj?.isAxiosError || errObj?.request || errObj instanceof Error) {
+      return 'The server could not be reached. Check that EduGraph is running and try again.';
+    }
+    return fallback;
+  }
+  const status = response.status ?? 500;
+  if (status >= 500) return fallback;
+
+  const data = response.data as { error?: unknown; message?: unknown } | string | null | undefined;
+  const rawMessage = typeof data === 'string' ? data : (data?.error ?? data?.message);
+  const clean = cleanClientReason(rawMessage);
+  if (clean) return clean;
+  if (status === 401) return 'Unauthorized request.';
+  if (status === 403) return 'You do not have permission for this action.';
+  return fallback;
 }
 
 /** Compact SVG donut progress indicator for coverage, alignment and readiness metrics. */
@@ -307,11 +337,134 @@ export function ConfirmModal({
           type="button"
           onClick={onConfirm}
           disabled={busy}
-          className={danger ? 'btn-secondary border-risk-line bg-risk-tint text-risk hover:bg-risk/15' : 'btn-primary'}
+          className={danger ? 'btn-danger' : 'btn-primary'}
         >
           {busy && <Spinner />}{confirmLabel}
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** Standardized action button backed by shared size & variant classes. */
+export function Button({
+  variant = 'secondary',
+  size = 'md',
+  iconOnly = false,
+  loading = false,
+  icon: Icon,
+  className = '',
+  disabled,
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  iconOnly?: boolean;
+  loading?: boolean;
+  icon?: LucideIcon;
+}) {
+  return (
+    <button
+      {...rest}
+      disabled={disabled || loading}
+      className={buttonClasses({ variant, size, iconOnly, className })}
+    >
+      {loading ? <Spinner /> : Icon && <Icon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
+      {children}
+    </button>
+  );
+}
+
+/** Breadcrumb trail for consistent header and workspace navigation. */
+export interface BreadcrumbItem { label: string; to?: string }
+
+export function Breadcrumbs({ items }: { items: BreadcrumbItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px]">
+      {items.map((item, idx) => {
+        const isLast = idx === items.length - 1;
+        return (
+          <span key={`${item.label}-${idx}`} className={`flex min-w-0 items-center gap-1.5 ${!isLast && idx === 0 && items.length > 2 ? 'max-lg:hidden' : ''}`}>
+            {idx > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-3" />}
+            {isLast ? (
+              <h1 className="truncate text-sm font-semibold tracking-tight text-ink">{item.label}</h1>
+            ) : item.to ? (
+              <Link to={item.to} className="truncate font-medium text-ink-2 transition-colors hover:text-ink">{item.label}</Link>
+            ) : (
+              <span className="truncate text-ink-3">{item.label}</span>
+            )}
+          </span>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Standardized page-level intro header with optional actions. */
+export function PageHeader({ title, subtitle, action }: { title: ReactNode; subtitle?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0">
+        <h2 className="type-page-title">{title}</h2>
+        {subtitle && <p className="mt-1 max-w-[70ch] text-sm leading-relaxed text-ink-2">{subtitle}</p>}
+      </div>
+      {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
+    </div>
+  );
+}
+
+/** Reusable slide-over drawer for responsive navigation and detail panels. */
+export function Drawer({
+  open,
+  side = 'left',
+  label,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  side?: 'left' | 'right';
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+  const edge = side === 'left' ? 'left-0 border-r' : 'right-0 border-l';
+  return (
+    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={label}>
+      <button type="button" aria-label={`Close ${label}`} onClick={onClose} className="absolute inset-0 h-full w-full bg-slate-950/45" />
+      <div className={`absolute inset-y-0 ${edge} w-72 max-w-[85vw] bg-surface shadow-float`}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Compact health/state pill with semantic indicator dot. */
+export function StatusDot({ tone, label, title }: { tone: Tone; label: string; title?: string }) {
+  return (
+    <span title={title} className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-subtle px-2.5 py-1 text-xs font-medium text-ink-2">
+      <span className={`h-2 w-2 shrink-0 rounded-full ${TONES[tone].bar}`} />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+/** Consistent data table wrapper with responsive horizontal scrolling. */
+export function DataTable({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={`overflow-x-auto rounded-lg border border-hairline ${className}`}>
+      <table className="data-table">{children}</table>
+    </div>
   );
 }

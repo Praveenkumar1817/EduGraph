@@ -20,7 +20,6 @@ import java.util.UUID;
 /** Preparation for particular jobs. The user always comes from the authenticated request, never from a parameter. */
 @RestController
 @RequestMapping("/api/placement")
-@CrossOrigin(origins = "*")
 public class PlacementController {
 
     private final OpportunityService opportunities;

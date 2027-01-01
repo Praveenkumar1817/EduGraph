@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { CircleAlert, Download, FileUp, Folder, FolderInput, Globe, Library, Search, Trash2, UploadCloud } from 'lucide-react';
+import { CircleAlert, CircleCheck, Download, FileUp, Folder, FolderInput, Globe, Library, RefreshCw, Search, Trash2, UploadCloud } from 'lucide-react';
 import { FileTypeBadge } from '../components/FileTypeBadge';
 import { HeaderActions } from '../components/shell';
 import { ConfirmModal, Count, EmptyState, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Spinner } from '../components/kit';
@@ -9,6 +9,7 @@ import { navItem, segment, segmentGroup } from '../components/ui';
 
 const ACCEPTED = '.pdf,.txt,.md,.docx,.pptx';
 const TOPIC_SUGGESTIONS = ['Databases', 'Operating Systems', 'Computer Networks', 'Data Structures', 'Algorithms', 'Cybersecurity', 'General'];
+const UPLOAD_JOB_KEY = 'edugraph.uploadJob';
 
 const fileSize = (bytes: number) => (bytes < 1_048_576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`);
 
@@ -29,7 +30,11 @@ export default function ResourceManagement() {
   const [uploadProgress, setUploadProgress] = useState<{ stage: string; processed: number; total: number } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState('ALL');
+  const [retaggingId, setRetaggingId] = useState<string | null>(null);
+  const [retagNotice, setRetagNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const pollingJobRef = useRef<string | null>(null);
 
   const [uploadForm, setUploadForm] = useState({
     url: '',
@@ -39,13 +44,31 @@ export default function ResourceManagement() {
     topic: 'AUTO'
   });
 
-  // An upload goes on after the page was left. It must not lead the user back here when it is done.
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    pollingJobRef.current = null;
+  }, []);
+
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     fetchResources();
-    return () => { mounted.current = false; };
-  }, []);
+    const pendingJob = sessionStorage.getItem(UPLOAD_JOB_KEY);
+    if (pendingJob) {
+      pollUploadJob(pendingJob, false).catch((err) => {
+        if (!mounted.current) return;
+        const reason = err instanceof Error && !axios.isAxiosError(err) ? err.message : null;
+        setError(reason || reasonOf(err, 'The file could not be processed. Please try again.'));
+      });
+    }
+    return () => {
+      mounted.current = false;
+      stopPolling();
+    };
+  }, [stopPolling]);
 
   
   const confirmDelete = async () => {
@@ -132,8 +155,85 @@ export default function ResourceManagement() {
     }
   };
 
+  const pollUploadJob = useCallback((jobId: string, resetModal = true) => {
+    if (pollingJobRef.current === jobId && pollTimerRef.current !== null) {
+      return Promise.resolve();
+    }
+    stopPolling();
+    pollingJobRef.current = jobId;
+    sessionStorage.setItem(UPLOAD_JOB_KEY, jobId);
+    setUploading(true);
+    setUploadProgress((prev) => prev ?? { stage: 'Starting...', processed: 0, total: 1 });
+
+    return new Promise<void>((resolve, reject) => {
+      const checkStatus = async () => {
+        try {
+          const st = await axios.get(`/api/resources/upload-status/${jobId}`);
+          if (!mounted.current) {
+            stopPolling();
+            return;
+          }
+          const d = st.data;
+          setUploadProgress({
+            stage: d.stage || 'Processing...',
+            processed: d.processedChunks || 0,
+            total: d.totalChunks || 0
+          });
+          if (d.status === 'COMPLETED') {
+            stopPolling();
+            sessionStorage.removeItem(UPLOAD_JOB_KEY);
+            if (resetModal) setShowUploadModal(false);
+            setFile(null);
+            setUploadProgress(null);
+            setUploading(false);
+            setUploadForm({ url: '', title: '', description: '', difficulty: 'Intermediate', topic: 'AUTO' });
+            fetchResources();
+            resolve();
+          } else if (d.status === 'FAILED') {
+            stopPolling();
+            sessionStorage.removeItem(UPLOAD_JOB_KEY);
+            setUploadProgress(null);
+            setUploading(false);
+            reject(new Error(d.error || 'Upload failed'));
+          }
+        } catch (err: any) {
+          stopPolling();
+          sessionStorage.removeItem(UPLOAD_JOB_KEY);
+          if (mounted.current) {
+            setUploadProgress(null);
+            setUploading(false);
+          }
+          reject(err);
+        }
+      };
+
+      pollTimerRef.current = window.setInterval(checkStatus, 800);
+      checkStatus();
+    });
+  }, [stopPolling]);
+
+  const handleRetag = async (id: string, title: string) => {
+    if (retaggingId) return;
+    setRetaggingId(id);
+    setError(null);
+    setRetagNotice(null);
+    try {
+      const res = await axios.post(`/api/resources/${id}/retag`);
+      const chunks = res.data?.chunks ?? 0;
+      const before = res.data?.linksBefore ?? 0;
+      const after = res.data?.linksAfter ?? 0;
+      setRetagNotice(`Re-tagged “${title}”: ${chunks} passages scanned, ${before} -> ${after} concept links.`);
+      await fetchResources();
+    } catch (err) {
+      setError(reasonOf(err, 'Could not re-tag resource concepts. Please try again.'));
+    } finally {
+      if (mounted.current) setRetaggingId(null);
+    }
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploading) return;
     setError(null);
     if (uploadMode === 'file' && !file) {
         setError('Choose a file first.');
@@ -150,6 +250,13 @@ export default function ResourceManagement() {
                 difficulty: uploadForm.difficulty,
                 topic: uploadForm.topic
             });
+            if (!mounted.current) return;
+            setShowUploadModal(false);
+            setFile(null);
+            setUploadProgress(null);
+            setUploading(false);
+            setUploadForm({ url: '', title: '', description: '', difficulty: 'Intermediate', topic: 'AUTO' });
+            fetchResources();
         } else {
             const formData = new FormData();
             formData.append('file', file!);
@@ -160,45 +267,18 @@ export default function ResourceManagement() {
             const startRes = await axios.post('/api/resources/upload-async', formData, {
                 headers: { 'Content-Type': 'multipart/form-data' }
             });
-            const jobId = startRes.data.jobId;
-            setUploadProgress({ stage: 'Starting...', processed: 0, total: 1 });
-            await new Promise<void>((resolve, reject) => {
-                const timer = setInterval(async () => {
-                    try {
-                        const st = await axios.get(`/api/resources/upload-status/${jobId}`);
-                        const d = st.data;
-                        setUploadProgress({
-                            stage: d.stage || 'Processing...',
-                            processed: d.processedChunks || 0,
-                            total: d.totalChunks || 0
-                        });
-                        if (d.status === 'COMPLETED') {
-                            clearInterval(timer);
-                            resolve();
-                        } else if (d.status === 'FAILED') {
-                            clearInterval(timer);
-                            reject(new Error(d.error || 'Upload failed'));
-                        }
-                    } catch (err) {
-                        clearInterval(timer);
-                        reject(err);
-                    }
-                }, 800);
-            });
+            const jobId = startRes.data?.jobId;
+            if (!jobId) {
+              throw new Error('Server did not return an upload job ID.');
+            }
+            await pollUploadJob(jobId, true);
         }
-        if (!mounted.current) return;
-        setShowUploadModal(false);
-        setFile(null);
-        setUploadProgress(null);
-        setUploadForm({ url: '', title: '', description: '', difficulty: 'Intermediate', topic: 'AUTO' });
-        fetchResources(); // Refresh list
     } catch (err) {
         console.error(err);
         setUploadProgress(null);
+        setUploading(false);
         const reason = err instanceof Error && !axios.isAxiosError(err) ? err.message : null; // from the job
         setError(reason || reasonOf(err, uploadMode === 'url' ? 'The website could not be imported. Please try again.' : 'The file could not be processed. Please try again.'));
-    } finally {
-        setUploading(false);
     }
   };
 
@@ -247,6 +327,7 @@ export default function ResourceManagement() {
       </div>
 
       {error && !showUploadModal && !moving && <Notice tone="risk" icon={CircleAlert} role="alert">{error}</Notice>}
+      {retagNotice && <Notice tone="ok" icon={CircleCheck} role="status">{retagNotice}</Notice>}
       {uploading && !showUploadModal && (
         <Notice tone="accent" role="status">
           <span className="flex items-center gap-2"><Spinner /> {uploadProgress?.stage ?? 'Processing'} {progressPct !== null && <span className="mono-metric">{progressPct}%</span>}</span>
@@ -295,6 +376,16 @@ export default function ResourceManagement() {
               <div className="flex items-center justify-between gap-2">
                 <FileTypeBadge type={r.resourceType} source={r.source} />
                 <div className="relative z-[1] flex">
+                  <button
+                    type="button"
+                    onClick={() => handleRetag(r.id, r.title)}
+                    disabled={retaggingId === r.id}
+                    aria-label={`Re-tag concepts in ${r.title}`}
+                    title="Re-tag concepts"
+                    className="btn-ghost btn-icon btn-sm"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${retaggingId === r.id ? 'animate-spin' : ''}`} />
+                  </button>
                   <button onClick={() => { setError(null); setMoving({ id: r.id, title: r.title, topic: r.topic || 'General' }); }} aria-label={`Move ${r.title} to another topic`} title="Move to another topic folder" className="btn-ghost btn-icon btn-sm"><FolderInput className="h-4 w-4" /></button>
                   <button onClick={() => setPendingDelete({ id: r.id, title: r.title })} aria-label={`Remove ${r.title}`} title="Remove resource" className="btn-ghost btn-icon btn-sm hover:!text-risk"><Trash2 className="h-4 w-4" /></button>
                 </div>

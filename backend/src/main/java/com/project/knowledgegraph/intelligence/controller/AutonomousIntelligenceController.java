@@ -12,7 +12,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/intelligence")
-@CrossOrigin(origins = "*")
 public class AutonomousIntelligenceController {
 
     private final UserContextResolver userResolver;

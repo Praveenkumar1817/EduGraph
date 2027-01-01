@@ -14,7 +14,6 @@ import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/files")
-@CrossOrigin(origins = "*")
 public class FileController {
 
     private static final String UPLOAD_DIR = "uploads/";
