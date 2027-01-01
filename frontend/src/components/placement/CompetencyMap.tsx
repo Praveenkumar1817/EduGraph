@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown } from 'lucide-react';
+import { BookOpen, ChevronDown } from 'lucide-react';
 import { Badge, Card, Count, humanize, LoadError, Meter, plural, Skeleton } from '../kit';
+import StudyDrawer, { type StudyTarget } from '../StudyDrawer';
 import { modeLabel, STATES, type Competency, type EvidenceItem } from '../../learning/placement';
 import { ImportanceBadge, StateBadge } from './badges';
 import { usePlacement } from './usePlacement';
@@ -30,9 +31,24 @@ function Evidence({ competency, userId }: { competency: Competency; userId: stri
   );
 }
 
-function Details({ c, userId, names }: { c: Competency; userId: string; names: Map<string, string> }) {
+function Details({ c, userId, names, onStudy }: { c: Competency; userId: string; names: Map<string, string>; onStudy: (target: StudyTarget) => void }) {
   return (
     <div className="space-y-5 border-t px-4 py-4 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-subtle/60 px-3.5 py-2.5">
+        <span className="text-xs text-ink-2">See what to study, self-check questions, and matching notes or articles for <strong>{c.name}</strong>.</span>
+        <button
+          type="button"
+          onClick={() => onStudy({
+            conceptId: c.concepts[0]?.id,
+            competencyId: c.id,
+            title: c.name,
+            domain: 'Engineering',
+          })}
+          className="btn-secondary btn-sm shrink-0"
+        >
+          <BookOpen className="h-3.5 w-3.5" /> Study guide &amp; sources
+        </button>
+      </div>
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
           <h4 className="text-[13px] font-semibold">Why it matters here</h4>
@@ -79,6 +95,7 @@ function Details({ c, userId, names }: { c: Competency; userId: string; names: M
 /** What the role or job needs, the most important first, with what is known about each */
 export default function CompetencyMap({ competencies, userId, noun }: { competencies: Competency[]; userId: string; noun: 'role' | 'job' }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [studyTarget, setStudyTarget] = useState<StudyTarget | null>(null);
   const names = new Map(competencies.map((c) => [c.id, c.name]));
   return (
     <Card title={<>What this {noun} needs <Count>{competencies.length}</Count></>} hint="Mastery is what the knowledge model says about the concepts. What an interview showed is measured separately.">
@@ -97,10 +114,11 @@ export default function CompetencyMap({ competencies, userId, noun }: { competen
               <span className="mono-metric text-xs text-ink-3" title={`Certainty: ${c.confidencePct}%. ${STATES[c.state].label}`}>{plural(c.observations, 'observation')}</span>
               <ChevronDown className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${open === c.id ? 'rotate-180' : ''}`} />
             </button>
-            {open === c.id && <Details c={c} userId={userId} names={names} />}
+            {open === c.id && <Details c={c} userId={userId} names={names} onStudy={setStudyTarget} />}
           </li>
         ))}
       </ul>
+      {studyTarget && <StudyDrawer target={studyTarget} onClose={() => setStudyTarget(null)} />}
     </Card>
   );
 }

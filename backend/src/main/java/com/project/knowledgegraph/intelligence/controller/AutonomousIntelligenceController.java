@@ -197,6 +197,59 @@ public class AutonomousIntelligenceController {
 
     @GetMapping("/diagnoses")
     public Object getDiagnoses(@RequestHeader(value = "X-User-Id", required = false) String userId) {
-        return diagnosisRepo.findByUserIdOrderByDiagnosedAtDesc(userResolver.resolveUserId(userId));
+        String uid = userResolver.resolveUserId(userId);
+        var stored = diagnosisRepo.findByUserIdOrderByDiagnosedAtDesc(uid);
+        if (stored.isEmpty()) return stored;
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> liveConcepts = (List<Map<String, Object>>) contextManager.buildUnifiedContext(uid).get("concepts");
+        Map<String, Map<String, Object>> byId = new java.util.HashMap<>();
+        Map<String, Integer> masteryByName = new java.util.HashMap<>();
+        if (liveConcepts != null) {
+            for (Map<String, Object> c : liveConcepts) {
+                byId.put(String.valueOf(c.get("id")), c);
+                if (c.get("name") != null && c.get("masteryPct") instanceof Number mn) {
+                    masteryByName.put(String.valueOf(c.get("name")), mn.intValue());
+                }
+            }
+        }
+
+        return stored.stream().map(d -> {
+            Map<String, Object> live = byId.get(d.getConceptId());
+            if (live == null) return d;
+            int livePct = live.get("masteryPct") instanceof Number n ? n.intValue() : -1;
+            String kState = String.valueOf(live.getOrDefault("knowledgeState", ""));
+            if (livePct < 0) return d;
+
+            Map<String, Object> out = new java.util.LinkedHashMap<>();
+            out.put("id", d.getId());
+            out.put("userId", d.getUserId());
+            out.put("conceptId", d.getConceptId());
+            out.put("conceptName", d.getConceptName());
+            out.put("severity", "MASTERED".equals(kState) ? "COMPLETED"
+                    : (livePct >= 75 ? "MODERATE" : d.getSeverity()));
+            String msg = d.getDiagnosisMessage();
+            if (livePct >= 75) {
+                msg = "Your " + d.getConceptName() + " understanding is now at " + livePct + "% mastery ("
+                        + ("MASTERED".equals(kState) ? "Mastered" : "Developing") + ").";
+            } else {
+                msg = msg.replaceFirst(
+                        java.util.regex.Pattern.quote(d.getConceptName()) + "\\s+understanding\\s*\\(\\d+%\\)",
+                        java.util.regex.Matcher.quoteReplacement(d.getConceptName() + " understanding (" + livePct + "%)"));
+                for (var entry : masteryByName.entrySet()) {
+                    if (entry.getKey().equals(d.getConceptName())) continue;
+                    msg = msg.replaceAll(
+                            java.util.regex.Pattern.quote(entry.getKey()) + "\\s*\\(\\d+%\\)",
+                            java.util.regex.Matcher.quoteReplacement(entry.getKey() + " (" + entry.getValue() + "%)"));
+                }
+            }
+            out.put("diagnosisMessage", msg);
+            out.put("rootCausesSummary", d.getRootCausesSummary());
+            out.put("confidence", d.getConfidence());
+            out.put("evidenceCount", d.getEvidenceCount());
+            out.put("diagnosedAt", d.getDiagnosedAt());
+            out.put("currentMasteryPct", livePct);
+            return out;
+        }).toList();
     }
 }

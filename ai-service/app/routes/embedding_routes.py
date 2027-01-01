@@ -1,11 +1,12 @@
 import logging
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.config import EMBEDDING_DIMENSION, EMBEDDING_MODEL
 from app.services.chunking import SAME_SUBJECT
+from app.services import feynman_service
 from app.services.embedding_service import embedding_service
 
 logger = logging.getLogger(__name__)
@@ -244,6 +245,29 @@ def classify_nli(request: NliRequest):
     except Exception as exc:
         logger.error("NLI classification failed: %s", exc)
         raise HTTPException(status_code=500, detail="Failed to classify NLI")
+
+
+class ContradictionRequest(BaseModel):
+    text_a: str = Field(..., max_length=20000)
+    text_b: str = Field(..., max_length=20000)
+
+
+class ContradictionResponse(BaseModel):
+    label: str
+    confidence: float = 0.0
+    sentence_a: Optional[str] = None
+    sentence_b: Optional[str] = None
+
+
+@router.post("/contradiction", response_model=ContradictionResponse)
+def find_contradiction(request: ContradictionRequest):
+    """Whether two passages hold sentences that cannot both be true, and which ones."""
+    try:
+        found = feynman_service.find_contradiction(request.text_a, request.text_b)
+    except Exception as exc:
+        logger.error("Comparing two passages failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Failed to compare the passages")
+    return {"label": "CONTRADICTION", **found} if found else {"label": "NEUTRAL"}
 
 
 @router.post(

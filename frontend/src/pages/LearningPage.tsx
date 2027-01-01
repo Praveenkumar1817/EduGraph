@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import GroundedAnswer from '../components/GroundedAnswer';
+import StudyDrawer, { type StudyTarget } from '../components/StudyDrawer';
 import { HeaderActions } from '../components/shell';
 import {
   Badge, Card, EmptyState, humanize, Labeled, LoadError, Meter, Modal, Notice, Page, Skeleton, Spinner, Stat, StatusBadge,
@@ -12,13 +13,14 @@ import {
   SlidersHorizontal, Sparkles, SquareCheckBig,
 } from 'lucide-react';
 
-/** What a student can do with a concept: prove it, or say how well it sits */
-function ConceptActions({ onExplain, onQuiz, onMark }: {
-  onExplain: () => void; onQuiz: () => void; onMark: (action: 'MARK_MASTERED' | 'MARK_NEEDS_REVIEW') => void;
+/** What a student can do with a concept: read study guide & sources, prove understanding, quiz, or mark status */
+function ConceptActions({ onStudy, onExplain, onQuiz, onMark }: {
+  onStudy: () => void; onExplain: () => void; onQuiz: () => void; onMark: (action: 'MARK_MASTERED' | 'MARK_NEEDS_REVIEW') => void;
 }) {
   return (
     <div className="flex flex-wrap gap-1.5">
-      <button type="button" onClick={onExplain} className="btn-secondary btn-sm"><MessageSquareText className="h-3.5 w-3.5" /> Explain</button>
+      <button type="button" onClick={onStudy} className="btn-secondary btn-sm"><BookOpen className="h-3.5 w-3.5" /> Study guide</button>
+      <button type="button" onClick={onExplain} className="btn-secondary btn-sm"><MessageSquareText className="h-3.5 w-3.5" /> Explain back</button>
       <button type="button" onClick={onQuiz} className="btn-secondary btn-sm"><SquareCheckBig className="h-3.5 w-3.5" /> Quiz</button>
       <button type="button" onClick={() => onMark('MARK_MASTERED')} className="btn-ghost btn-sm">Mastered</button>
       <button type="button" onClick={() => onMark('MARK_NEEDS_REVIEW')} className="btn-ghost btn-sm">Needs review</button>
@@ -79,6 +81,7 @@ export default function LearningPage() {
   const [pathFailed, setPathFailed] = useState(false);
   const [recsLoading, setRecsLoading] = useState(true);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [studyTarget, setStudyTarget] = useState<StudyTarget | null>(null);
   const quizRequest = useRef(0);
 
   const refreshRecommendations = async () => {
@@ -513,7 +516,15 @@ export default function LearningPage() {
                               {step.sampleChunks.map((chunk: any) => (
                                 <figure key={chunk.chunkId} className="text-[13px] leading-relaxed">
                                   <blockquote className="break-words">{chunk.snippet}…</blockquote>
-                                  <figcaption className="mt-1 text-xs text-ink-3">{chunk.resourceTitle}, <span className="mono-metric">p. {chunk.pageNumber}</span></figcaption>
+                                  <figcaption className="mt-1 text-xs text-ink-3">
+                                    {chunk.resourceId ? (
+                                      <Link to={`/resources/${chunk.resourceId}?page=${chunk.pageNumber || 1}`} className="text-link">
+                                        {chunk.resourceTitle}, <span className="mono-metric">p. {chunk.pageNumber}</span>
+                                      </Link>
+                                    ) : (
+                                      <>{chunk.resourceTitle}, <span className="mono-metric">p. {chunk.pageNumber}</span></>
+                                    )}
+                                  </figcaption>
                                 </figure>
                               ))}
                             </div>
@@ -521,6 +532,7 @@ export default function LearningPage() {
                         )}
                         <div className="no-print -ml-px mt-3">
                           <ConceptActions
+                            onStudy={() => setStudyTarget({ conceptId: step.id, title: step.name, domain: step.domain })}
                             onExplain={() => openExplain(step.id, step.name)} onQuiz={() => handleOpenMicroQuiz(step.id, step.name)}
                             onMark={(action) => handleMarkMastery(step.id, step.name, action)}
                           />
@@ -559,6 +571,7 @@ export default function LearningPage() {
                       <Badge mono>{rec.estimatedMinutes || 10} min</Badge>
                     </div>
                     <ConceptActions
+                      onStudy={() => setStudyTarget({ conceptId: rec.id, title: rec.name, domain: rec.domain })}
                       onExplain={() => openExplain(rec.id, rec.name)} onQuiz={() => handleOpenMicroQuiz(rec.id, rec.name)}
                       onMark={(action) => handleMarkMastery(rec.id, rec.name, action)}
                     />
@@ -573,7 +586,13 @@ export default function LearningPage() {
               <ul className="space-y-3.5">
                 {topicReadiness.slice(0, 5).map((tr: any) => (
                   <li key={tr.domain}>
-                    <div className="mb-1.5 flex justify-between gap-3 text-[13px]"><span className="font-medium">{tr.domain}</span><span className="text-ink-2">{tr.masteredCount} mastered <span className="mono-metric ml-2 font-semibold text-ink">{tr.readinessPct}%</span></span></div>
+                    <div className="mb-1.5 flex justify-between gap-3 text-[13px]">
+                      <span className="font-medium">{tr.domain}</span>
+                      <span className="text-ink-2">
+                        {tr.masteredCount} mastered{tr.avgMasteryPct != null && ` · ${tr.avgMasteryPct}% avg`}
+                        <span className="mono-metric ml-2 font-semibold text-ink">{tr.readinessPct}%</span>
+                      </span>
+                    </div>
                     <Meter label={`${tr.domain} readiness`} parts={[{ value: tr.readinessPct, tone: 'ok', label: 'Ready' }]} />
                   </li>
                 ))}
@@ -581,9 +600,11 @@ export default function LearningPage() {
             </Card>
           )}
           {metrics && (
-            <Card title="How well the recommendations work">
+            <Card title="Study momentum">
               <div className="grid grid-cols-3 gap-2">
-                <Stat label="Retention" value={`${metrics.retentionHealthPct}%`} /><Stat label="Accepted" value={`${metrics.overallCtrPct}%`} /><Stat label="NDCG@5" value={metrics.ndcgAt5} />
+                <Stat label="Avg mastery" value={`${metrics.avgMasteryPct}%`} />
+                <Stat label="Memory health" value={`${metrics.retentionHealthPct}%`} />
+                <Stat label="Tracked" value={metrics.trackedConcepts ?? 0} />
               </div>
             </Card>
           )}
@@ -596,7 +617,7 @@ export default function LearningPage() {
         hint="Try a strategy and a daily budget, and see where your mastery, your recall and your readiness would end up."
         action={<button onClick={() => handleRunSimulation()} disabled={simulating} className="btn-secondary">{simulating && <Spinner />}{simulating ? 'Simulating' : 'Run the simulation'}</button>}
       >
-        <div className="grid gap-x-6 gap-y-4 md:grid-cols-3">
+        <div className="grid items-end gap-x-6 gap-y-4 md:grid-cols-[minmax(14rem,1.25fr)_1fr_1fr]">
           <Labeled label="Strategy">
             <select value={simStrategy} onChange={(e) => setSimStrategy(e.target.value)} className="field">
               <option value="ROOT_CAUSE_FIRST">Root causes first</option>
@@ -733,9 +754,22 @@ export default function LearningPage() {
               <Points title="Covered" points={explainResult.verification.coveredPoints} color="text-ok" />
               <Points title="Missing" points={explainResult.verification.missingPoints} color="text-warn" />
               <Points title="Contradicts your material" points={explainResult.verification.misconceptions} color="text-risk" />
+              <Points title="Could not be checked with your material, may still be right" points={explainResult.verification.unverifiedPoints} color="text-ink-2" />
             </div>
           )}
         </Modal>
+      )}
+
+      {studyTarget && (
+        <StudyDrawer
+          target={studyTarget}
+          onClose={() => setStudyTarget(null)}
+          onQuiz={handleOpenMicroQuiz}
+          onMaterialAdded={() => {
+            refreshRecommendations();
+            loadInitial();
+          }}
+        />
       )}
     </Page>
   );

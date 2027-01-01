@@ -542,3 +542,27 @@ def test_answers_are_never_logged(caplog, monkeypatch):
 def test_every_competency_for_fundamentals_has_reference_questions():
     assert all(topics.for_competency(c.id) for c in for_mode(FUNDAMENTALS))
     assert set(BY_ID) >= {i for t in topics.TOPICS for i in t.competencies}
+
+
+def test_rest_status_answer_across_multiple_sentences_is_met():
+    t = task("FUNDAMENTALS", "rest-api")
+    answer = (
+        "Endpoints use resource nouns like /orders with HTTP methods GET and POST. "
+        "2xx status codes like 200 or 201 report success. "
+        "4xx status codes such as 400 or 404 report client mistakes, while 5xx codes report server failures."
+    )
+    s = status(evaluate(t, answer))
+    assert s["resources"] == "MET"
+    assert s["status"] == "MET"
+
+
+def test_study_guide_returns_curated_core_and_deep_points():
+    res = client.post(f"{API}/study-guide", json={"competencyId": "rest-api", "conceptName": "REST API Design"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["found"] is True
+    assert len(body["topics"]) >= 1
+    first = body["topics"][0]
+    assert first["overviewQuestion"]
+    assert len(first["corePoints"]) >= 2
+    assert all(p["fact"] and p["probe"] for p in first["corePoints"])

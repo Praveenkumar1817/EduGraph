@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import axios from 'axios';
 import { ArrowRight, ChevronDown, ExternalLink, FileText, Network, X } from 'lucide-react';
 import { HeaderActions } from '../components/shell';
@@ -11,6 +11,9 @@ interface LearnedPrerequisite { prerequisiteId: string; prerequisite: string; de
 
 export default function ResourceDetails() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const requestedPage = Number(searchParams.get('page') || 0);
+  const pageRef = useRef<HTMLLIElement | null>(null);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [unreachable, setUnreachable] = useState(false);
@@ -57,6 +60,12 @@ export default function ResourceDetails() {
     }
   };
 
+  useEffect(() => {
+    if (!loading && requestedPage > 0 && pageRef.current) {
+      pageRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [loading, requestedPage, data]);
+
   if (loading) return <Page><Skeleton rows={4} className="h-32" /></Page>;
 
   if (unreachable) return <Page><LoadError what="This resource" onRetry={fetchStructure} /></Page>;
@@ -95,8 +104,11 @@ export default function ResourceDetails() {
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <div className="min-w-0 space-y-4 lg:col-span-8">
           {sections.length === 0 && <EmptyState icon={FileText} title="No sections yet">This resource has not been split into passages.</EmptyState>}
-          {sections.map((entry: any, index: number) => (
-            <details key={entry.section.id} open={index === 0} className="card-surface group">
+          {sections.map((entry: any, index: number) => {
+            const matchesPage = requestedPage > 0 && entry.section.pageStart <= requestedPage && requestedPage <= entry.section.pageEnd;
+            const firstMatchId = requestedPage > 0 ? entry.chunks?.find((c: any) => c.pageNumber === requestedPage)?.id : null;
+            return (
+            <details key={entry.section.id} open={matchesPage || (requestedPage <= 0 && index === 0)} className="card-surface group">
               <summary className="flex items-center gap-3 px-5 py-3.5">
                 <span className="mono-metric shrink-0 text-xs text-ink-3">{entry.section.sectionNumber}</span>
                 <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">{entry.section.title}</h3>
@@ -105,8 +117,18 @@ export default function ResourceDetails() {
               </summary>
               {entry.chunks?.length > 0 ? (
                 <ol className="divide-y border-t px-5">
-                  {entry.chunks.map((chunk: any) => (
-                    <li key={chunk.id} className="py-4">
+                  {entry.chunks.map((chunk: any) => {
+                    const isHighlighted = requestedPage > 0 && chunk.pageNumber === requestedPage;
+                    const attachRef = isHighlighted && chunk.id === firstMatchId;
+                    return (
+                    <li
+                      key={chunk.id}
+                      ref={attachRef ? pageRef : undefined}
+                      className={`py-4 ${isHighlighted ? '-mx-3 rounded-lg border-l-2 border-l-accent bg-accent-tint/25 px-3' : ''}`}
+                    >
+                      {chunk.pageNumber != null && (
+                        <div className="mb-1 text-[11px] font-medium text-ink-3">Page <span className="mono-metric">{chunk.pageNumber}</span></div>
+                      )}
                       <p className="max-w-[72ch] whitespace-pre-line break-words text-sm leading-[1.65]">{chunk.content}</p>
                       {chunk.concepts?.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -116,11 +138,13 @@ export default function ResourceDetails() {
                         </div>
                       )}
                     </li>
-                  ))}
+                    );
+                  })}
                 </ol>
               ) : <p className="border-t px-5 py-4 text-[13px] text-ink-2">No passages were extracted from this section.</p>}
             </details>
-          ))}
+            );
+          })}
         </div>
 
         <div className="min-w-0 space-y-6 lg:sticky lg:top-6 lg:col-span-4">

@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.analysis.service.SourceConflicts;
 import com.project.knowledgegraph.intelligence.service.LearningMemoryService;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -119,20 +120,11 @@ public class RecommendationEngineService {
                 .fetch()
                 .all();
 
-        // Cross-source conflict check (CONTESTED if chunk cosine sim < 0.55)
         Map<String, String> conflictByConcept = new HashMap<>();
-        Collection<Map<String, Object>> conflictRows = neo4jClient.query("""
-                MATCH (ch1:Chunk)-[:MENTIONS]->(c:Concept)<-[:MENTIONS]-(ch2:Chunk)
-                WHERE ch1.resourceId < ch2.resourceId
-                  AND ch1.embedding IS NOT NULL AND ch2.embedding IS NOT NULL
-                WITH c.id AS cid, min(vector.similarity.cosine(ch1.embedding, ch2.embedding)) AS minSim
-                WHERE minSim < 0.55
-                RETURN cid, round(minSim * 100.0) AS simPct
-                """).fetch().all();
-        for (Map<String, Object> cr : conflictRows) {
-            conflictByConcept.put(
-                    String.valueOf(cr.get("cid")),
-                    "CONTESTED: Cross-source definitions diverge (" + cr.get("simPct") + "% similarity)"
+        for (Map<String, Object> conflict : SourceConflicts.open(neo4jClient)) {
+            conflictByConcept.putIfAbsent(
+                    String.valueOf(conflict.get("conceptId")),
+                    "CONTESTED: " + conflict.get("resATitle") + " and " + conflict.get("resBTitle") + " contradict each other"
             );
         }
 
@@ -161,7 +153,8 @@ public class RecommendationEngineService {
         Map<String, Integer> openMisconceptions = memoryService.countOpenMisconceptions(uid);
 
         // Domain readiness tracking + Stage 1 & Stage 2 candidate scoring
-        Map<String, int[]> domainCounts = new HashMap<>();
+        // [total, mastered, covered, masterySum, developing]
+        Map<String, double[]> domainCounts = new HashMap<>();
         List<Map<String, Object>> stage1Candidates = new ArrayList<>();
 
         for (Map<String, Object> row : conceptRows) {
@@ -178,10 +171,12 @@ public class RecommendationEngineService {
             boolean upstreamFlag = Boolean.TRUE.equals(row.get("upstreamDiagnosticFlag"));
             String diagnosticReason = row.get("diagnosticReason") != null ? String.valueOf(row.get("diagnosticReason")) : null;
 
-            int[] dArr = domainCounts.computeIfAbsent(domain, k -> new int[3]);
-            dArr[0]++;
-            if (pMastery >= 0.85) dArr[1]++;
-            if (resourceCount > 0) dArr[2]++;
+            double[] dArr = domainCounts.computeIfAbsent(domain, k -> new double[5]);
+            dArr[0] += 1;
+            if (pMastery >= 0.85) dArr[1] += 1;
+            else if (pMastery >= 0.50) dArr[4] += 1;
+            if (resourceCount > 0) dArr[2] += 1;
+            dArr[3] += pMastery;
 
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> prereqs = (List<Map<String, Object>>) row.get("prereqs");
@@ -302,6 +297,32 @@ public class RecommendationEngineService {
                 ? reranked
                 : (top40.size() > 12 ? top40.subList(0, 12) : top40);
 
+        List<String> recIds = finalRecs.stream().map(r -> String.valueOf(r.get("id"))).toList();
+        if (!recIds.isEmpty()) {
+            Map<String, Map<String, Object>> topSources = new HashMap<>();
+            neo4jClient.query("""
+                    UNWIND $ids AS cid
+                    MATCH (ch:Chunk)-[m:MENTIONS]->(:Concept {id: cid})
+                    OPTIONAL MATCH (r:Resource {id: ch.resourceId})
+                    WITH cid, r, ch, max(coalesce(m.similarity, 0.0)) AS sim
+                    ORDER BY sim DESC, ch.pageNumber ASC
+                    WITH cid, collect({resourceId: r.id, resourceTitle: r.title, pageNumber: coalesce(ch.pageNumber, 1)})[0] AS topSrc
+                    WHERE topSrc.resourceId IS NOT NULL
+                    RETURN cid AS id, topSrc.resourceId AS resourceId, topSrc.resourceTitle AS resourceTitle, topSrc.pageNumber AS pageNumber
+                    """)
+                    .bind(recIds).to("ids")
+                    .fetch().all()
+                    .forEach(row -> topSources.put(String.valueOf(row.get("id")), row));
+            for (Map<String, Object> rec : finalRecs) {
+                Map<String, Object> src = topSources.get(String.valueOf(rec.get("id")));
+                if (src != null) {
+                    rec.put("topResourceId", src.get("resourceId"));
+                    rec.put("topResourceTitle", src.get("resourceTitle"));
+                    rec.put("topPageNumber", src.get("pageNumber"));
+                }
+            }
+        }
+
         // Log REC_IMPRESSED telemetry for top 5 recommendations
         String nowIso = now.toString();
         for (int i = 0; i < Math.min(5, finalRecs.size()); i++) {
@@ -325,17 +346,24 @@ public class RecommendationEngineService {
 
         // Compute topic readiness
         List<Map<String, Object>> topicReadiness = new ArrayList<>();
-        for (Map.Entry<String, int[]> entry : domainCounts.entrySet()) {
-            int[] arr = entry.getValue();
-            int total = arr[0];
-            int mastered = arr[1];
-            int covered = arr[2];
-            int readinessPct = total > 0 ? (int) Math.round(((mastered * 1.0 + covered * 0.4) / (total * 1.4)) * 100.0) : 0;
+        for (Map.Entry<String, double[]> entry : domainCounts.entrySet()) {
+            double[] arr = entry.getValue();
+            int total = (int) arr[0];
+            int mastered = (int) arr[1];
+            int covered = (int) arr[2];
+            double masterySum = arr[3];
+            int developing = (int) arr[4];
+            int avgMasteryPct = total > 0 ? (int) Math.round((masterySum / total) * 100.0) : 0;
+            int readinessPct = total > 0
+                    ? (int) Math.round(((masterySum / total) * 0.70 + (covered * 1.0 / total) * 0.30) * 100.0)
+                    : 0;
             Map<String, Object> tr = new LinkedHashMap<>();
             tr.put("domain", entry.getKey());
             tr.put("totalConcepts", total);
             tr.put("masteredCount", mastered);
+            tr.put("developingCount", developing);
             tr.put("coveredCount", covered);
+            tr.put("avgMasteryPct", avgMasteryPct);
             tr.put("readinessPct", Math.min(100, readinessPct));
             topicReadiness.add(tr);
         }

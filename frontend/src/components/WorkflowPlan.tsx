@@ -15,12 +15,13 @@ function splitPart(name: string): [string, string | null] {
 }
 
 /** A goal with its plan, day by day. */
-export default function WorkflowPlan({ view, goal, onApprove, onReplan, onControl }: {
+export default function WorkflowPlan({ view, goal, onApprove, onReplan, onControl, onStudy }: {
   view: any;
   goal?: any;
   onApprove: () => void;
   onReplan: () => void;
   onControl: (action: 'PAUSE' | 'RESUME' | 'CANCEL') => void;
+  onStudy?: (conceptId: string, conceptName: string) => void;
 }) {
   const wf = view.workflow;
   const items: any[] = view.planItems || [];
@@ -104,7 +105,14 @@ export default function WorkflowPlan({ view, goal, onApprove, onReplan, onContro
                         <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium">{name}{part && <Badge mono>Part {part}</Badge>}</div>
                         <div className="mt-0.5 text-xs text-ink-3">{humanize(item.actionType)}, about <span className="tabular-nums">{item.estimatedMinutes}</span> min</div>
                       </div>
-                      <StatusBadge status={item.status} />
+                      <div className="flex shrink-0 items-center gap-2">
+                        {onStudy && item.conceptId && (
+                          <button type="button" onClick={() => onStudy(item.conceptId, name)} className="btn-ghost btn-sm text-xs">
+                            Study
+                          </button>
+                        )}
+                        <StatusBadge status={item.status} />
+                      </div>
                     </li>
                   );
                 })}

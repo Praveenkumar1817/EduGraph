@@ -10,6 +10,8 @@ import com.project.knowledgegraph.common.ResourceNotFoundException;
 import com.project.knowledgegraph.learning.service.AnswerKey;
 import com.project.knowledgegraph.learning.service.CognitiveStateService;
 import com.project.knowledgegraph.learning.service.LearningService;
+import com.project.knowledgegraph.learning.service.StudyGuideService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +31,7 @@ public class LearningInterventionEngine {
     private final LearningInterventionRepository interventionRepo;
     private final InterventionOutcomeRepository outcomeRepo;
     private final ObjectMapper objectMapper;
+    private final StudyGuideService studyGuideService;
 
     public LearningInterventionEngine(
             Neo4jClient neo4jClient,
@@ -36,11 +39,23 @@ public class LearningInterventionEngine {
             LearningInterventionRepository interventionRepo,
             InterventionOutcomeRepository outcomeRepo,
             ObjectMapper objectMapper) {
+        this(neo4jClient, learningService, interventionRepo, outcomeRepo, objectMapper, null);
+    }
+
+    @Autowired
+    public LearningInterventionEngine(
+            Neo4jClient neo4jClient,
+            LearningService learningService,
+            LearningInterventionRepository interventionRepo,
+            InterventionOutcomeRepository outcomeRepo,
+            ObjectMapper objectMapper,
+            StudyGuideService studyGuideService) {
         this.neo4jClient = neo4jClient;
         this.learningService = learningService;
         this.interventionRepo = interventionRepo;
         this.outcomeRepo = outcomeRepo;
         this.objectMapper = objectMapper;
+        this.studyGuideService = studyGuideService;
     }
 
     public Map<String, Object> executeIntervention(
@@ -89,15 +104,42 @@ public class LearningInterventionEngine {
                 : (requestedType != null && !requestedType.isBlank() ? requestedType : "TARGETED_EXPLANATION");
 
         String query = switch (finalType) {
-            case "ALTERNATIVE_EXPLANATION" -> "Practical examples and simplified prerequisite intuition for " + cname;
-            case "TARGETED_REVISION" -> "Key formulas, definitions, and review summary for " + cname;
-            default -> "Explain " + cname + " with core concepts";
+            case "ALTERNATIVE_EXPLANATION" -> "What is " + cname + ", how does " + cname + " work, and what problems does it solve";
+            case "TARGETED_REVISION" -> "Core definition, properties, and key principles of " + cname;
+            default -> "What is " + cname + " and how does it work";
         };
 
         Map<String, Object> rag = learningService.hybridSearch(query, domain);
         String groundedAnswer = rag.get("answer") != null ? String.valueOf(rag.get("answer")) : "";
-        if (groundedAnswer.isBlank()) {
-            groundedAnswer = String.valueOf(conceptRow.get("description"));
+        String desc = conceptRow.get("description") != null ? String.valueOf(conceptRow.get("description")).trim() : "";
+        boolean weakRag = !Boolean.TRUE.equals(rag.get("grounded"))
+                || groundedAnswer.isBlank()
+                || !groundedAnswer.toLowerCase(Locale.ROOT).contains(cname.toLowerCase(Locale.ROOT))
+                || groundedAnswer.toLowerCase(Locale.ROOT).startsWith("examples include");
+        if (weakRag) {
+            List<Map<String, Object>> directPassages = SourcePassages.find(neo4jClient, conceptId, 4);
+            if (!directPassages.isEmpty()) {
+                for (Map<String, Object> dp : directPassages) {
+                    String content = com.project.knowledgegraph.resource.service.PdfProcessingService.stripBoilerplate(
+                            String.valueOf(dp.getOrDefault("content", "")));
+                    for (String sent : content.split("(?<=[.!?])\\s+")) {
+                        String st = sent.trim();
+                        if (st.length() >= 35 && Character.isUpperCase(st.charAt(0))
+                                && st.toLowerCase(Locale.ROOT).contains(cname.toLowerCase(Locale.ROOT))) {
+                            groundedAnswer = st;
+                            break;
+                        }
+                    }
+                    if (!groundedAnswer.isBlank() && groundedAnswer.toLowerCase(Locale.ROOT).contains(cname.toLowerCase(Locale.ROOT))) {
+                        break;
+                    }
+                }
+            }
+            if (!desc.isBlank() && (groundedAnswer.isBlank() || !groundedAnswer.toLowerCase(Locale.ROOT).contains(cname.toLowerCase(Locale.ROOT)))) {
+                groundedAnswer = desc;
+            } else if (!desc.isBlank() && !groundedAnswer.isBlank() && !groundedAnswer.contains(desc)) {
+                groundedAnswer = desc + "\n\n" + groundedAnswer;
+            }
         }
 
         Map<String, Object> quiz = learningService.generateConceptMicroQuiz(conceptId);
@@ -131,6 +173,9 @@ public class LearningInterventionEngine {
         out.put("citations", rag.getOrDefault("citations", List.of()));
         out.put("passages", rag.getOrDefault("results", List.of()));
         out.put("assessment", quiz);
+        if (studyGuideService != null) {
+            out.put("studyGuide", studyGuideService.buildStudyGuide(userId, conceptId));
+        }
         return out;
     }
 

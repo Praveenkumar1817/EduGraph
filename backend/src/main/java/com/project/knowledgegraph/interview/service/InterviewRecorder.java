@@ -42,6 +42,7 @@ public class InterviewRecorder {
     static final String PRACTICE_RETRY = "Practice retry: mastery already updated on initial attempt.";
     static final String COPIED = "This answer is copied from your material. Use your own words to update your mastery.";
     static final String NOTHING_TO_JUDGE = "Nothing could be judged, so your mastery is unchanged. Answer in full sentences.";
+    static final String NOT_COVERED_IN_MATERIAL = "Your uploaded material did not verify these points, so your mastery was not penalized.";
     static final String SAME_ANSWER = "Practice: this answer already counted for another question about the concept.";
 
     /**
@@ -164,6 +165,9 @@ public class InterviewRecorder {
                 && !copied.contains(s.sentence())).count();
         long taken = sentences.stream().filter(s -> copied.contains(s.sentence())).count();
         if (taken * 2 > sentences.size() || (taken > 0 && own == 0)) return COPIED;
+        if (own == 0 && evaluation.contradictedCount() == 0 && evaluation.pointsCovered() == 0) {
+            return NOT_COVERED_IN_MATERIAL;
+        }
         if (attempts.existsByQuestionIdAndBktCountedTrue(question.getId())) return PRACTICE_RETRY;
         if (attempts.alreadyCounted(userId, question.getConceptId(), answer)) return SAME_ANSWER;
         return COUNTED;

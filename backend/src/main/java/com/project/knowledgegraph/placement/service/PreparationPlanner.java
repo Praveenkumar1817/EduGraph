@@ -137,8 +137,12 @@ public final class PreparationPlanner {
         List<Proposal> later = new ArrayList<>(); // practice is possible without it, so it does not hold anything up
         if (t.concepts().stream().noneMatch(ConceptInfo::hasMaterial) && t.priority().importance().required()
                 && t.priority().competency().modes().contains(InterviewMode.FUNDAMENTALS)) {
+            boolean explicit = t.priority().competency().classification() == com.project.knowledgegraph.placement.dto.JobAnalysis.Classification.EXPLICIT_MANDATORY;
+            String needText = explicit
+                    ? "The role lists it as a requirement, but none of your material covers it. Until then, questions come from reference notes."
+                    : "The described work needs it, though none of your material covers it yet. Until then, questions come from reference notes.";
             later.add(new Proposal(key(Type.ADD_MATERIAL, t, null, null, null), Type.ADD_MATERIAL, "Add material about " + name(t), id(t), name(t), null, null, null, null,
-                    t.priority().importance(), "The job requires it, but none of your material covers it. Until then, questions come from reference notes.",
+                    t.priority().importance(), needText,
                     t.missingConcepts().isEmpty() ? "No passages found" : "Not in your knowledge graph: " + String.join(", ", t.missingConcepts().stream().limit(4).toList()),
                     null, "Nothing by itself; it makes studying and grounded questions possible", 10));
         }

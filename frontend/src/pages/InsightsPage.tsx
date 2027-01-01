@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { ArrowRight, CircleAlert, CircleCheck, Combine, GitBranch, GitCompare, RefreshCw, Scale, Search } from 'lucide-react';
@@ -13,18 +13,20 @@ const CONFIDENCE_LEVELS = [
   { level: 'CONTESTED', label: 'Contested' },
   { level: 'ORPHAN', label: 'No material' },
 ];
+/** Ten pairs each. What is left after that is compared on the next visit. */
+const MAX_COMPARISON_ROUNDS = 30;
 const levelLabel = (level: string) => CONFIDENCE_LEVELS.find((l) => l.level === level)?.label ?? 'No material';
 
 const None = ({ children }: { children: ReactNode }) => <p className="text-[13px] leading-relaxed text-ink-2">{children}</p>;
 
 /** One side of a conflict: where the claim stands, and the claim */
-const Side = ({ name, id, title, topic, page, snippet }: { name: string; id: string; title: string; topic: string; page: number; snippet: string }) => (
+const Side = ({ name, id, title, topic, page, snippet, sentence }: { name: string; id: string; title: string; topic: string; page: number; snippet: string; sentence?: string | null }) => (
   <div className="min-w-0 p-4">
     <div className="flex items-baseline justify-between gap-3 text-xs">
       <span className="min-w-0 truncate"><span className="mr-2 font-semibold text-ink">{name}</span><Link to={`/resources/${id}`} className="text-link" title={title}>{title}</Link></span>
       <span className="shrink-0 text-ink-3">{topic}, <span className="mono-metric">p. {page}</span></span>
     </div>
-    <p className="mt-2 break-words text-[13px] leading-relaxed">{snippet}…</p>
+    <p className="mt-2 break-words text-[13px] leading-relaxed">{sentence || `${snippet}…`}</p>
   </div>
 );
 
@@ -41,6 +43,9 @@ export default function InsightsPage() {
   const [gapTab, setGapTab] = useState<'UNCOVERED' | 'WEAK'>('UNCOVERED');
   const [failed, setFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  /** Pairs of passages that are still to be compared, or null when nothing runs */
+  const [comparing, setComparing] = useState<number | null>(null);
+  const comparisonStarted = useRef(false);
 
   const fetchOverview = async () => {
     setLoading(true);
@@ -158,6 +163,34 @@ export default function InsightsPage() {
     fetchOverview();
   }, []);
 
+  /** New material is compared with the rest here, a few passages at a time, because the language model needs a while. */
+  const compareSources = async (pending: number) => {
+    setComparing(pending);
+    let found = 0;
+    try {
+      for (let round = 0; round < MAX_COMPARISON_ROUNDS; round++) {
+        const { data: result } = await axios.post('/api/analysis/conflicts/compare');
+        found += result.found;
+        setComparing(result.remaining);
+        if (!result.available) setActionError('Your sources could not all be compared, because the AI service did not answer.');
+        if (!result.available || result.remaining === 0) break;
+      }
+      if (found > 0) await fetchOverview();
+    } catch (err) {
+      console.error(err);
+      setActionError(reasonOf(err, 'Your sources could not be compared. Please try again.'));
+    } finally {
+      setComparing(null);
+    }
+  };
+
+  const pendingComparisons = data?.summary?.pendingComparisons ?? 0;
+  useEffect(() => {
+    if (pendingComparisons === 0 || comparisonStarted.current) return;
+    comparisonStarted.current = true;
+    compareSources(pendingComparisons);
+  }, [pendingComparisons]);
+
   const summary = data?.summary || {};
   const concepts = data?.concepts || [];
   const conflicts = data?.conflicts || [];
@@ -196,7 +229,7 @@ export default function InsightsPage() {
             <Kpi label="Consistency" value={`${summary.globalConsistencyIndex ?? 0}%`} insight={`${plural(summary.totalResources ?? 0, 'resource')}, ${plural(summary.totalChunks ?? 0, 'passage')}`} />
             <Kpi label="High confidence" tone="ok" value={summary.highConfidenceCount ?? 0} insight="Two or more sources agree" />
             <Kpi label="Single source" tone="warn" value={summary.singleSourceCount ?? 0} insight="Needs a second source" />
-            <Kpi label="Contested" tone="risk" value={summary.contestedCount ?? 0} insight={`${conflicts.length} diverging pairs`} />
+            <Kpi label="Contested" tone="risk" value={summary.contestedCount ?? 0} insight={plural(conflicts.length, 'contradiction')} />
             <Kpi label="No material" tone="none" value={summary.orphanCount ?? 0} insight="No source covers them" />
           </div>
 
@@ -217,7 +250,10 @@ export default function InsightsPage() {
 
           {activeSection === 'conflicts' && (
           <Card icon={GitCompare} title={<>Where your sources disagree <Count>{conflicts.length}</Count></>}>
-            {conflicts.length === 0 ? (
+            {comparing !== null && (
+              <p role="status" className="mb-4 flex items-center gap-2 text-[13px] text-ink-2"><Spinner /> Comparing your sources, {plural(comparing, 'pair')} of passages left</p>
+            )}
+            {conflicts.length === 0 ? comparing === null && (
               <EmptyState icon={CircleCheck} title="No conflicts found" action={<Link to="/resources?upload=1" className="btn-secondary">Add material</Link>}>
                 Claims are compared once two sources cover the same concept. Add a second one on a topic you already have.
               </EmptyState>
@@ -240,8 +276,8 @@ export default function InsightsPage() {
                         <span className="ml-auto text-xs text-ink-3">Similarity <span className="mono-metric">{cf.similarity}</span></span>
                       </div>
                       <div className="grid border-y max-md:divide-y md:grid-cols-2 md:divide-x">
-                        <Side name="Source A" id={cf.resAId} title={cf.resATitle} topic={cf.resATopic} page={cf.pageA} snippet={cf.snippetA} />
-                        <Side name="Source B" id={cf.resBId} title={cf.resBTitle} topic={cf.resBTopic} page={cf.pageB} snippet={cf.snippetB} />
+                        <Side name="Source A" id={cf.resAId} title={cf.resATitle} topic={cf.resATopic} page={cf.pageA} snippet={cf.snippetA} sentence={cf.sentenceA} />
+                        <Side name="Source B" id={cf.resBId} title={cf.resBTitle} topic={cf.resBTopic} page={cf.pageB} snippet={cf.snippetB} sentence={cf.sentenceB} />
                       </div>
                       <div className="flex flex-wrap items-center gap-2 px-4 py-3">
                         <button onClick={() => handleReviewConflict(cf.chunkAId, cf.chunkBId, 'CONFIRMED_CONFLICT')} aria-pressed={cf.reviewStatus === 'CONFIRMED_CONFLICT'} className="btn-secondary btn-sm">Confirm Conflict</button>

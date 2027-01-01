@@ -27,7 +27,7 @@ function Sources({ question }: { question: Question }) {
           <li key={`${s.chunkId}/${i}`} className="card-subtle min-w-0 px-4 py-3 text-[13px] leading-relaxed">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {s.pageNumber != null && s.pageNumber > 0 && <span className="mono-metric font-medium">[Page {s.pageNumber}]</span>}
-              {s.resourceId && answered ? <Link to={`/resources/${s.resourceId}`} className="text-link">{s.resourceTitle || 'Your material'}</Link> : <span>{s.resourceTitle || 'Your material'}</span>}
+              {s.resourceId && answered ? <Link to={`/resources/${s.resourceId}?page=${s.pageNumber || 1}`} className="text-link">{s.resourceTitle || 'Your material'}</Link> : <span>{s.resourceTitle || 'Your material'}</span>}
             </div>
             {s.quote && <p className="mt-1.5 break-words">“{s.quote}”</p>}
           </li>
@@ -157,9 +157,11 @@ export default function InterviewDrillPanel({ session: initial, gaps, headers, o
 
   return (
     <div ref={top} className="mx-auto max-w-3xl scroll-mt-6 space-y-5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <button type="button" onClick={onClose} className="btn-ghost btn-sm !px-2"><ArrowLeft className="h-4 w-4" /> Readiness</button>
-        <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">{session.roleTitle}{session.targetCompany && ` at ${session.targetCompany}`}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost btn-sm shrink-0 !px-2"><ArrowLeft className="h-4 w-4" /> Readiness</button>
+          <h2 className="text-[15px] font-semibold tracking-tight">{session.roleTitle}{session.targetCompany && ` at ${session.targetCompany}`}</h2>
+        </div>
         <div role="group" aria-label="Difficulty" className={segmentGroup}>
           <button type="button" aria-pressed={difficulty === null} disabled={busy !== null} onClick={() => choose(null)} className={segment(difficulty === null)}>All</button>
           {DIFFICULTIES.map((d) => (

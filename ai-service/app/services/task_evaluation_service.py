@@ -83,29 +83,42 @@ def _by_meaning(task: dict, sentences: Sequence[str], wanted: Dict[str, Sequence
     flat = [(i, a) for i, texts in wanted.items() for a in texts]
     if not flat:
         return result
-    vectors = embedding_service.generate_embeddings([*sentences, *(a for _, a in flat)])
-    said, known = vectors[:len(sentences)], vectors[len(sentences):]
+    eval_units = list(sentences)
+    combined_idx = None
+    if 2 <= len(sentences) <= 5:
+        combined_idx = len(eval_units)
+        eval_units.append(" ".join(sentences))
+    vectors = embedding_service.generate_embeddings([*eval_units, *(a for _, a in flat)])
+    said, known = vectors[:len(eval_units)], vectors[len(eval_units):]
     close: List[Tuple[str, int, str, float]] = []
+    best_indiv: Dict[str, int] = {}
     for i in wanted:
+        indiv = sorted(((embedding_service._cosine(said[n], known[k]), n, a) for k, (c, a) in enumerate(flat) if c == i for n in range(len(sentences))), reverse=True)
+        if indiv:
+            best_indiv[i] = indiv[0][1]
         ranked = sorted(((embedding_service._cosine(v, known[k]), n, a) for k, (c, a) in enumerate(flat) if c == i for n, v in enumerate(said)), reverse=True)
         close += [(i, n, a, s) for s, n, a in ranked[:3]]
     undecided = [c for c in close if config.RUBRIC_PARTIAL_MIN <= c[3] and (strict or c[3] < config.RUBRIC_MET_MIN)]
-    pairs = [(sentences[n], a) for _, n, a, _ in undecided]
+    pairs = [(eval_units[n], a) for _, n, a, _ in undecided]
     scores = feynman_service._nli(pairs + [(a, b) for b, a in pairs]) if pairs else []
     implied = {(i, n, a): max(scores[k]["ENTAILMENT"], scores[k + len(pairs)]["ENTAILMENT"]) for k, (i, n, a, _) in enumerate(undecided)}
 
     dimension = {c["id"]: c["dimension"] for c in task["criteria"]}
     for i, n, a, similarity in close:
         clear = implied.get((i, n, a), 0.0) >= config.RUBRIC_IMPLIED_MIN
-        told = task["kind"] == "BEHAVIOURAL" and i in _STORY and bool(_STORY[i].search(sentences[n]))
+        indiv_idx = best_indiv.get(i, 0) if n == combined_idx else n
+        told = task["kind"] == "BEHAVIOURAL" and i in _STORY and bool(_STORY[i].search(eval_units[indiv_idx]))
         if clear or (not strict and similarity >= config.RUBRIC_MET_MIN) or (told and similarity >= _STORY_MET):
             status = MET
-        elif similarity >= (config.RUBRIC_MET_MIN if strict else config.RUBRIC_PARTIAL_MIN) or (told and similarity >= _STORY_PARTIAL) or (dimension[i] == TRADE_OFF and similarity >= _CONTRAST_MIN and _CONTRAST.search(sentences[n])):
+        elif similarity >= (config.RUBRIC_MET_MIN if strict else config.RUBRIC_PARTIAL_MIN) or (told and similarity >= _STORY_PARTIAL) or (dimension[i] == TRADE_OFF and similarity >= _CONTRAST_MIN and _CONTRAST.search(eval_units[indiv_idx])):
             status = PARTIAL
         else:
             continue
+        # Only attribute the combined unit when it cleanly earns MET across paired sentences
+        if n == combined_idx and status != MET:
+            continue
         if _ORDER.index(status) > _ORDER.index(result[i]["status"]):
-            result[i] = _status(i, status, sentences[n], confidence=similarity)
+            result[i] = _status(i, status, eval_units[indiv_idx], confidence=similarity)
     if strict:  # neighbouring facts share their words: a sentence that states one of them does not touch on the next
         used = {r["sentence"] for r in result.values() if r["status"] == MET}
         result = {i: _status(i, NOT_SHOWN) if r["status"] == PARTIAL and r["sentence"] in used else r for i, r in result.items()}

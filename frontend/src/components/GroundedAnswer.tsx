@@ -3,13 +3,27 @@ import { Link } from 'react-router-dom';
 import { CircleHelp, FileSearch, ShieldCheck } from 'lucide-react';
 import { Badge, EmptyState } from './kit';
 
-/** Marks the words of the question in a passage. */
+const HIGHLIGHT_STOPWORDS = new Set([
+  'the', 'and', 'for', 'are', 'with', 'from', 'that', 'this', 'what', 'how', 'why', 'who', 'whom',
+  'does', 'did', 'can', 'could', 'would', 'should', 'was', 'were', 'has', 'have', 'had', 'not',
+  'about', 'into', 'than', 'then', 'your', 'you', 'our', 'explain', 'define', 'describe',
+]);
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Marks whole query words in a passage without splitting inside unrelated words. */
 function highlight(text: string, query: string): ReactNode {
-  const tokens = (query || '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+  const tokens = Array.from(new Set(
+    (query || '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3 && !HIGHLIGHT_STOPWORDS.has(t))
+  ));
   if (!tokens.length) return text;
-  return text.split(new RegExp(`(${tokens.join('|')})`, 'gi')).map((part, i) =>
-    tokens.includes(part.toLowerCase())
-      ? <mark key={i} className="rounded-sm bg-accent-tint px-0.5 text-ink">{part}</mark>
+  const tokenSet = new Set(tokens);
+  const pattern = new RegExp(`\\b(${tokens.map(escapeRegex).join('|')})\\b`, 'gi');
+  return text.split(pattern).map((part, i) =>
+    tokenSet.has(part.toLowerCase())
+      ? <mark key={i} className="rounded-sm bg-accent-tint text-ink">{part}</mark>
       : part);
 }
 

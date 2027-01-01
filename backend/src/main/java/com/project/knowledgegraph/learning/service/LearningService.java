@@ -1,5 +1,6 @@
 package com.project.knowledgegraph.learning.service;
 
+import com.project.knowledgegraph.analysis.service.SourceConflicts;
 import com.project.knowledgegraph.learning.dto.ConceptStateDto;
 import com.project.knowledgegraph.resource.service.AiServiceClient;
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -468,25 +469,18 @@ public class LearningService {
                         .all()
         );
 
-        List<Map<String, Object>> warnings = new ArrayList<>(
-                neo4jClient.query("""
-                        MATCH (ch1:Chunk)-[:MENTIONS]->(c:Concept)<-[:MENTIONS]-(ch2:Chunk)
-                        WHERE ch1.resourceId < ch2.resourceId
-                          AND ch1.embedding IS NOT NULL AND ch2.embedding IS NOT NULL
-                        WITH c, ch1, ch2, vector.similarity.cosine(ch1.embedding, ch2.embedding) AS sim
-                        WHERE sim < 0.55
-                        MATCH (r1:Resource {id: ch1.resourceId}), (r2:Resource {id: ch2.resourceId})
-                        WHERE $topic = '' OR coalesce(r1.topic, 'General') = $topic OR coalesce(r2.topic, 'General') = $topic
-                        RETURN c.name AS conceptName,
-                               r1.title AS sourceA,
-                               r2.title AS sourceB,
-                               round(sim * 1000.0) / 1000.0 AS similarity
-                        LIMIT 10
-                        """)
-                        .bind(filterTopic).to("topic")
-                        .fetch()
-                        .all()
-        );
+        List<Map<String, Object>> warnings = new ArrayList<>();
+        for (Map<String, Object> conflict : SourceConflicts.open(neo4jClient)) {
+            if (!filterTopic.isEmpty() && !filterTopic.equals(conflict.get("resATopic")) && !filterTopic.equals(conflict.get("resBTopic"))) continue;
+            Map<String, Object> warning = new LinkedHashMap<>();
+            warning.put("conceptName", conflict.get("conceptName"));
+            warning.put("sourceA", conflict.get("resATitle"));
+            warning.put("sourceB", conflict.get("resBTitle"));
+            warning.put("similarity", conflict.get("similarity"));
+            warning.put("sentenceA", conflict.get("sentenceA"));
+            warning.put("sentenceB", conflict.get("sentenceB"));
+            if (warnings.size() < 10) warnings.add(warning);
+        }
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("topic", allTopics ? "All Study Material" : filterTopic);
@@ -558,8 +552,12 @@ public class LearningService {
     public Map<String, Object> generateConceptMicroQuiz(String conceptId) {
         Optional<Map<String, Object>> conceptOpt = neo4jClient.query("""
                 MATCH (c:Concept {id: $cid})
-                OPTIONAL MATCH (ch:Chunk)-[:MENTIONS]->(c)
+                OPTIONAL MATCH (ch:Chunk)-[rel:MENTIONS]->(c)
                 OPTIONAL MATCH (r:Resource {id: ch.resourceId})
+                WITH c, ch, r,
+                     coalesce(rel.similarity, 0.5) AS sim,
+                     CASE WHEN ch IS NOT NULL AND toLower(coalesce(ch.content, '')) CONTAINS toLower(c.name) THEN 1 ELSE 0 END AS directHit
+                ORDER BY directHit DESC, sim DESC
                 RETURN c.id AS id,
                        c.name AS name,
                        coalesce(c.domain, 'General') AS domain,
@@ -612,7 +610,7 @@ public class LearningService {
                 OPTIONAL MATCH (:User {id: $uid})-[:HAS_STATE]->(s:ConceptState)-[:FOR_CONCEPT]->(c)
                 OPTIONAL MATCH (ch:Chunk {resourceId: r.id})-[rel:MENTIONS]->(c)
                 WITH c, r, s, ch, coalesce(rel.similarity, 0.5) AS sim
-                ORDER BY sim DESC
+                ORDER BY (CASE WHEN ch.content CONTAINS '.' THEN 1 ELSE 0 END) DESC, sim DESC
                 WITH c, r, s, collect(DISTINCT CASE WHEN ch IS NOT NULL THEN {
                     content: ch.content,
                     pageNumber: ch.pageNumber
@@ -771,31 +769,35 @@ public class LearningService {
 
     private String cleanStudyExcerpt(String raw, String conceptName) {
         if (raw == null) return "";
-        String cleaned = raw
-                // Strip URLs, @handles, spaced watermarks, and non-ASCII emoji symbols
-                .replaceAll("(?i)https?://\\S+", " ")
-                .replaceAll("(?i)www\\.\\S+", " ")
+        String cleaned = com.project.knowledgegraph.resource.service.PdfProcessingService.stripBoilerplate(raw)
                 .replaceAll("(?i)ww\\s*w\\.[a-z0-9\\s.]+com", " ")
-                .replaceAll("@[A-Za-z0-9_]+", " ")
                 .replaceAll("[^\\x20-\\x7E]", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
 
-        // Pick the best 1-2 prose sentences (skip raw code lines when prose is available)
+        // Pick complete, capitalized prose sentences (prioritizing sentences that actually explain conceptName)
         String[] sentences = cleaned.split("(?<=[.!?])\\s+");
-        StringBuilder chosen = new StringBuilder();
+        String lowerConcept = conceptName != null ? conceptName.toLowerCase(Locale.ROOT) : "";
+        StringBuilder conceptChosen = new StringBuilder();
+        StringBuilder fallbackChosen = new StringBuilder();
         for (String s : sentences) {
             String st = s.trim();
-            if (st.length() < 25) continue;
+            if (st.length() < 35 || st.split("\\s+").length < 6) continue;
+            if (!Character.isUpperCase(st.charAt(0))) continue;
+            if (!st.endsWith(".") && !st.endsWith("!")) continue;
             if (st.matches(".*(\\{|\\}|;|=>|===|\\bfor\\s*\\(|\\bif\\s*\\(|\\bnew\\s+\\w+<).*")) continue;
-            if (st.toLowerCase(Locale.ROOT).contains(conceptName.toLowerCase(Locale.ROOT)) || chosen.length() == 0) {
-                if (chosen.length() + st.length() > 260 && chosen.length() > 0) break;
-                if (chosen.length() > 0) chosen.append(" ");
-                chosen.append(st);
-                if (chosen.length() >= 180) break;
+            if (st.matches("(?i).*\\b(this tutorial|upcoming chapters|target audience|frequently asked|examples include)\\b.*")) continue;
+            if (!lowerConcept.isEmpty() && st.toLowerCase(Locale.ROOT).contains(lowerConcept)) {
+                if (conceptChosen.length() + st.length() <= 260 || conceptChosen.length() == 0) {
+                    if (conceptChosen.length() > 0) conceptChosen.append(" ");
+                    conceptChosen.append(st);
+                }
+            } else if (fallbackChosen.length() == 0) {
+                fallbackChosen.append(st);
             }
         }
-        String res = chosen.length() > 0 ? chosen.toString() : cleaned;
+        String res = conceptChosen.length() > 0 ? conceptChosen.toString()
+                : (fallbackChosen.length() > 0 ? fallbackChosen.toString() : cleaned);
         if (res.length() > 260) {
             res = res.substring(0, 260).replaceAll("\\s+\\S*$", "") + "...";
         }

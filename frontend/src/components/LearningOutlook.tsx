@@ -68,9 +68,10 @@ export default function LearningOutlook({ version, children }: {
   }, [concepts]);
 
   const outlook = useMemo(() => (studiedConcepts ? learningOutlook(studiedConcepts, now) : null), [studiedConcepts, now]);
+  const fullOutlook = useMemo(() => (concepts ? learningOutlook(concepts, now) : null), [concepts, now]);
 
   if (failed) return <><LoadError what="Your learning overview" onRetry={() => setAttempt((n) => n + 1)} />{children}</>;
-  if (!outlook || !concepts || !studiedConcepts) {
+  if (!outlook || !fullOutlook || !concepts || !studiedConcepts) {
     return (
       <>
         <div role="status" aria-label="Loading" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -83,7 +84,8 @@ export default function LearningOutlook({ version, children }: {
 
   const nameOf = new Map(concepts.map((c) => [c.id, c.name]));
   const misconceptions = memories && openMisconceptions(memories);
-  const bottleneck = outlook.unlocks[0];
+  const unlocksList = fullOutlook.unlocks.length > 0 ? fullOutlook.unlocks : outlook.unlocks;
+  const bottleneck = unlocksList[0];
   const { mastered, fading, ready, weak, reviewedCount } = outlook;
 
   return (
@@ -151,9 +153,9 @@ export default function LearningOutlook({ version, children }: {
               ))}
             </Detail>
 
-            <Detail icon={LockOpen} title="What opens if you master…" total={outlook.unlocks.length}>
-              {outlook.unlocks.length === 0 && <p>No single concept unlocks another one at the moment.</p>}
-              {outlook.unlocks.slice(0, SHOWN).map(({ concept, unlocks }) => (
+            <Detail icon={LockOpen} title="What opens if you master…" total={unlocksList.length}>
+              {unlocksList.length === 0 && <p>No single concept unlocks another one at the moment.</p>}
+              {unlocksList.slice(0, SHOWN).map(({ concept, unlocks }) => (
                 <Link
                   key={concept.id} to={`/graph?whatIf=${encodeURIComponent(concept.id)}`}
                   className="-mx-2 block rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-subtle"

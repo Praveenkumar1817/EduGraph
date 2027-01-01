@@ -175,6 +175,25 @@ public class ResourceController {
             return ResponseEntity.internalServerError().body("Failed to import URL: " + e.getMessage());
         }
     }
+
+    @PostMapping("/quick-note")
+    public ResponseEntity<?> createQuickNote(@RequestBody Map<String, String> payload) {
+        String content = payload.get("content");
+        if (content == null || content.trim().isEmpty()) {
+            return ResponseEntity.badRequest().body("Please enter note content to save.");
+        }
+        try {
+            Resource resource = pdfProcessingService.processQuickNote(
+                    payload.get("title"),
+                    content,
+                    payload.get("difficulty"),
+                    payload.get("topic")
+            );
+            return ResponseEntity.ok(resource);
+        } catch (IOException e) {
+            return ResponseEntity.internalServerError().body("Failed to save study note: " + e.getMessage());
+        }
+    }
     
     @PostMapping
     public Resource create(@RequestBody Resource resource) {

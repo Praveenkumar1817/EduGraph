@@ -4,6 +4,7 @@ import com.project.knowledgegraph.common.DependencyException;
 import com.project.knowledgegraph.intelligence.dto.FeynmanEvaluation;
 import com.project.knowledgegraph.interview.dto.GeneratedQuestions;
 import com.project.knowledgegraph.interview.dto.InterviewEvaluation;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +23,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -34,6 +36,7 @@ public class AiServiceClient {
     private final String AI_EMBED_URL = "http://localhost:8000/api/embeddings/generate";
     private final String AI_BATCH_EMBED_URL = "http://localhost:8000/api/embeddings/generate-batch";
     private final String AI_NLI_URL = "http://localhost:8000/api/embeddings/nli";
+    private final String AI_CONTRADICTION_URL = "http://localhost:8000/api/embeddings/contradiction";
     private final String AI_CHUNK_URL = "http://localhost:8000/api/embeddings/chunk";
     private final String AI_ANSWER_URL = "http://localhost:8000/api/embeddings/answer";
     private final String AI_RERANK_URL = "http://localhost:8000/api/recommendations/rerank";
@@ -246,6 +249,21 @@ public class AiServiceClient {
         return null;
     }
 
+    /** Two sentences of different passages that cannot both be true. Without any, the label is NEUTRAL and both are null. */
+    public record Contradiction(
+            String label, double confidence,
+            @JsonProperty("sentence_a") String sentenceA, @JsonProperty("sentence_b") String sentenceB) {}
+
+    /** @return null if the AI service did not answer */
+    public Contradiction findContradiction(String textA, String textB) {
+        try {
+            return restTemplate.postForObject(AI_CONTRADICTION_URL, Map.of("text_a", textA, "text_b", textB), Contradiction.class);
+        } catch (Exception e) {
+            System.err.println("Failed to compare two passages with the AI service: " + e.getMessage());
+            return null;
+        }
+    }
+
     public List<Double> generateEmbedding(String text) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -401,5 +419,48 @@ public class AiServiceClient {
             System.err.println("Failed to build study deck from AI service: " + e.getMessage());
         }
         return null;
+    }
+
+    /** Structured topic guidance (core points & self-check questions) from curated engineering topics. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> fetchPlacementStudyGuide(String competencyId, String conceptName, String domain) {
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            Map<String, Object> body = new LinkedHashMap<>();
+            if (competencyId != null && !competencyId.isBlank()) body.put("competencyId", competencyId);
+            if (conceptName != null && !conceptName.isBlank()) body.put("conceptName", conceptName);
+            if (domain != null && !domain.isBlank()) body.put("domain", domain);
+            ResponseEntity<Map> res = placementTemplate.postForEntity(
+                    placementUrl + "/study-guide", new HttpEntity<>(body, headers), Map.class);
+            if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
+                return res.getBody();
+            }
+        } catch (Exception e) {
+            System.err.println("Study guide lookup skipped: " + e.getMessage());
+        }
+        return Map.of("found", false, "topics", List.of());
+    }
+
+    /** Looks up open-source study pages for a concept when the library lacks coverage. */
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> fetchStudyPages(String name, List<String> concepts, List<String> excludeUrls, int limit) {
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            Map<String, Object> body = Map.of(
+                    "name", name,
+                    "concepts", concepts == null ? List.of() : concepts.stream().limit(40).toList(),
+                    "excludeUrls", excludeUrls == null ? List.of() : excludeUrls.stream().limit(200).toList(),
+                    "limit", Math.max(1, Math.min(3, limit)));
+            ResponseEntity<Map> res = placementTemplate.postForEntity(
+                    placementUrl + "/study-pages", new HttpEntity<>(body, headers), Map.class);
+            if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null && res.getBody().get("pages") instanceof List<?> list) {
+                return (List<Map<String, Object>>) list;
+            }
+        } catch (Exception e) {
+            System.err.println("Study pages lookup skipped: " + e.getMessage());
+        }
+        return List.of();
     }
 }

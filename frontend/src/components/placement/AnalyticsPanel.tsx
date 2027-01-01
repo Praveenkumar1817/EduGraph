@@ -20,7 +20,7 @@ export default function AnalyticsPanel({ userId, jobId }: { userId: string; jobI
   const { data: a, failed, reload } = usePlacement<Analytics>(`/opportunities/${jobId}/analytics`, userId);
   if (failed) return <LoadError what="The analysis of your interviews" onRetry={reload} />;
   if (!a) return <Skeleton rows={3} className="h-32" />;
-  if (a.interviews === 0) return <EmptyState icon={ChartNoAxesColumn} title="No interview has been completed yet">What you get right, what keeps coming back and how you improve is shown here once there are answers.</EmptyState>;
+  if (a.interviews === 0) return <EmptyState icon={ChartNoAxesColumn} title="No progress data yet">Complete a mock interview (or end an active one after answering) to unlock score progression, difficulty breakdowns, and recurring gap patterns.</EmptyState>;
   return (
     <div className="space-y-6">
       <div className="grid gap-2 sm:grid-cols-3">

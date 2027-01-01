@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { CircleAlert, CircleCheck, Layers, Library, Trash2, UploadCloud } from 'lucide-react';
 import { HeaderActions } from '../components/shell';
-import { Badge, Card, ConfirmModal, EmptyState, Labeled, LoadError, Notice, Page, plural, reasonOf, Skeleton, Spinner } from '../components/kit';
+import { Badge, Card, ConfirmModal, Count, EmptyState, Labeled, LoadError, Notice, Page, plural, reasonOf, Skeleton, Spinner } from '../components/kit';
 import { navItem } from '../components/ui';
 
 const SAMPLE_SEMESTER = `Subject: CS3401 Operating Systems
@@ -30,10 +30,15 @@ export default function CurriculumPage() {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [error, setError] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [resourceCount, setResourceCount] = useState<number | null>(null);
 
   const loadCurricula = async (preferredId?: string) => {
     try {
-      const res = await axios.get('/api/curriculum');
+      const [res, resList] = await Promise.all([
+        axios.get('/api/curriculum'),
+        axios.get('/api/resources').catch(() => ({ data: null }))
+      ]);
+      if (Array.isArray(resList.data)) setResourceCount(resList.data.length);
       const list = res.data || [];
       setCurricula(list);
       const targetId = preferredId || selectedId || list[0]?.id || '';
@@ -117,7 +122,7 @@ export default function CurriculumPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <div role="tablist" aria-label="Library sections" className="flex gap-1.5">
           <Link to="/resources" role="tab" aria-selected="false" className={`h-8 px-3 text-[13px] ${navItem(false)}`}>
-            <Library className="h-4 w-4" /> Resources
+            <Library className="h-4 w-4" /> Resources {resourceCount !== null && <Count>{resourceCount}</Count>}
           </Link>
           <Link to="/curriculum" role="tab" aria-selected="true" className={`h-8 px-3 text-[13px] ${navItem(true)}`}>
             <Layers className="h-4 w-4" /> Semester Curriculum

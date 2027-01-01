@@ -55,6 +55,7 @@ abstract class GuardedApiTestBase {
     @Autowired MockMvc mvc;
     @Autowired TokenService tokens;
     @MockBean LearningService learningService;
+    @MockBean StudyGuideService studyGuideService;
     @MockBean GapDiagnosisService gapDiagnosisService;
     @MockBean WhatIfSimulatorService simulatorService;
     @MockBean DiagnosticAssessmentService diagnosticService;

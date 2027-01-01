@@ -110,6 +110,7 @@ export default function OpportunityWorkspace({ userId, jobId, tab, onTab, onInte
   const o = detail.opportunity;
   const noun = o.forRole ? 'role' : 'job';
   const names = new Map((competencies ?? []).map((c) => [c.id, c.name]));
+  const totalObservations = (competencies ?? []).reduce((sum, c) => sum + c.observations, 0);
   const shownTab = TABS.some(([t]) => t === tab) ? tab : 'overview';
   return (
     <div className="space-y-6">
@@ -127,7 +128,7 @@ export default function OpportunityWorkspace({ userId, jobId, tab, onTab, onInte
               : analysed && <button type="button" onClick={() => { setError(null); setDialog('start'); }} disabled={!competencies} className="btn-primary"><Play className="h-4 w-4" /> Start an interview</button>}
           </div>
         </div>
-        {analysed && <nav aria-label={`Parts of this ${noun}`} className="flex gap-1 overflow-x-auto">{TABS.map(([t, label]) => <button key={t} type="button" aria-current={shownTab === t ? 'page' : undefined} onClick={() => onTab(t)} className={`h-[34px] px-3 text-[13px] ${navItem(shownTab === t)}`}>{label}</button>)}</nav>}
+        {analysed && <nav aria-label={`Parts of this ${noun}`} className="flex flex-wrap gap-1">{TABS.map(([t, label]) => <button key={t} type="button" aria-current={shownTab === t ? 'page' : undefined} onClick={() => onTab(t)} className={`h-[34px] shrink-0 whitespace-nowrap px-3 text-[13px] ${navItem(shownTab === t)}`}>{label}</button>)}</nav>}
       </header>
 
       {error && dialog !== 'start' && <Notice tone="risk" icon={CircleAlert} role="alert">{error}</Notice>}
@@ -181,7 +182,11 @@ export default function OpportunityWorkspace({ userId, jobId, tab, onTab, onInte
                         <li key={d.dimension} className="grid items-center gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[13rem_1fr_auto]">
                           <span className="text-ink-2">{d.label}</span>
                           <Meter label={d.label} total={d.demonstrated + d.developing + d.unknown} parts={[{ value: d.demonstrated, tone: 'ok', label: 'Demonstrated' }, { value: d.developing, tone: 'warn', label: 'Developing' }]} />
-                          <span className="mono-metric text-xs text-ink-3 sm:w-24 sm:text-right">{d.unknown === d.demonstrated + d.developing + d.unknown ? 'not known' : `${d.demonstrated} of ${d.demonstrated + d.developing + d.unknown}`}</span>
+                          <span className="mono-metric text-xs text-ink-3 sm:w-28 sm:text-right">
+                            {d.unknown === d.demonstrated + d.developing + d.unknown
+                              ? (totalObservations > 0 ? `${totalObservations} obs · need 2+` : 'Not asked yet')
+                              : `${d.demonstrated} of ${d.demonstrated + d.developing + d.unknown}`}
+                          </span>
                         </li>
                       ))}
                     </ul>

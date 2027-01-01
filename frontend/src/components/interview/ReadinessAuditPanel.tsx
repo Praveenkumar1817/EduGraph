@@ -39,7 +39,10 @@ function DomainRow({ d }: { d: DomainReadiness }) {
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-2">
         <TelemetryPills mastery={d.masteryPct} recall={d.recallPct} />
         {d.status === 'NO_MATERIAL_YET' ? (
-          <span>No material uploaded yet. <Link to="/resources" className="text-link">Upload notes</Link></span>
+          <span>
+            {d.masteryPct != null ? 'From quiz telemetry only (no study notes uploaded yet).' : 'No material uploaded yet.'}{' '}
+            <Link to="/resources" className="text-link">Upload notes</Link>
+          </span>
         ) : (
           <span>{d.status === 'INSUFFICIENT_EVIDENCE' ? 'Not tested yet' : known}</span>
         )}

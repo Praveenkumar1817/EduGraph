@@ -50,4 +50,20 @@ class PdfChunkCleaningTest {
         assertTrue(cleaned.get(1).contains("concurrent transactions."));
         assertTrue(cleaned.get(2).contains("B+ Trees keep all data pointers at leaf nodes"));
     }
+
+    @Test
+    void stripsTutorialspointChromeAndPdfSplitLigatures() {
+        String raw = "Home Whiteboard Practice Code Quick Guide Resources Discussion "
+                + "Operating system manages pro cess es with Pa ern matching. "
+                + "Print Page Previous Next Advertisements";
+
+        String cleaned = PdfProcessingService.stripBoilerplate(raw);
+
+        assertFalse(cleaned.contains("Home Whiteboard"));
+        assertFalse(cleaned.contains("Quick Guide Resources Discussion"));
+        assertFalse(cleaned.contains("Print Page Previous Next Advertisements"));
+        assertTrue(cleaned.contains("Operating system manages processes with Pattern matching."));
+        assertEquals("", PdfProcessingService.stripBoilerplate(
+                "Home Whiteboard Practice Code Graphing Calculator Online Compilers Articles Tools OS - Home OS - Overview Process Management Scheduling Algorithms Page Replacement Belady's Anomaly Thrashing"));
+    }
 }

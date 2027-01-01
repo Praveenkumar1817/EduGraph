@@ -74,6 +74,27 @@ public class GraphMetricsService {
                 .bind(DEFAULT_USER_ID).to("uid")
                 .bind(now).to("now")
                 .run();
+
+        // 4. Sanitize known web-chrome prefixes/footers from previously ingested chunks, removing pure nav dumps
+        for (var row : neo4jClient.query("""
+                MATCH (ch:Chunk)
+                WHERE ch.content CONTAINS 'Whiteboard Practice Code'
+                   OR ch.content CONTAINS 'Print Page Previous Next'
+                   OR ch.content CONTAINS 'Quick Guide Resources Discussion'
+                   OR ch.content CONTAINS 'Selected Reading'
+                RETURN ch.id AS id, ch.content AS content
+                """).fetch().all()) {
+            String cid = String.valueOf(row.get("id"));
+            String raw = String.valueOf(row.get("content"));
+            String cleaned = com.project.knowledgegraph.resource.service.PdfProcessingService.stripBoilerplate(raw);
+            if (cleaned.length() < 35) {
+                neo4jClient.query("MATCH (ch:Chunk {id: $id}) DETACH DELETE ch")
+                        .bind(cid).to("id").run();
+            } else if (!cleaned.equals(raw)) {
+                neo4jClient.query("MATCH (ch:Chunk {id: $id}) SET ch.content = $content")
+                        .bind(cid).to("id").bind(cleaned).to("content").run();
+            }
+        }
     }
 
     public void refreshGraphMetrics() {

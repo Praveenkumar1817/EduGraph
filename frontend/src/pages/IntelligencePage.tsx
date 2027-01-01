@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import FeynmanPanel from '../components/FeynmanPanel';
 import MisconceptionPanel from '../components/MisconceptionPanel';
+import StudyDrawer, { type StudyTarget } from '../components/StudyDrawer';
 import WorkflowPlan from '../components/WorkflowPlan';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { HeaderActions, useGlobalLearner } from '../components/shell';
 import {
   Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Modal, Notice, Page, reasonOf, Skeleton, Spinner, StatusBadge, toneOf,
 } from '../components/kit';
-import { CircleAlert, ClipboardCheck, Play, Plus, RefreshCw, Sparkles, Target } from 'lucide-react';
+import { BookOpen, CircleAlert, ClipboardCheck, ExternalLink, Play, Plus, RefreshCw, Sparkles, Target } from 'lucide-react';
 
 const KNOWLEDGE_STATES = [
   { key: 'MASTERED', label: 'Mastered', bar: 'bg-ok' },
@@ -55,6 +56,7 @@ export default function IntelligencePage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [studyTarget, setStudyTarget] = useState<StudyTarget | null>(null);
   const sessionRef = useRef<HTMLDivElement>(null);
   const sessionId = activeSession?.intervention?.id;
 
@@ -292,10 +294,77 @@ export default function IntelligencePage() {
 
               {/* Both show sentences of the material, which would defeat explaining from memory */}
               {explaining && <p className="text-[13px] text-ink-3">The reference and the questions are hidden while you write from memory.</p>}
-              {!explaining && activeSession.explanation && (
-                <div>
-                  <h3 className="label-text">From your material</h3>
-                  <p className="prose-answer mt-1.5 whitespace-pre-line">{activeSession.explanation}</p>
+              {!explaining && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="label-text">What to study &amp; sources</h3>
+                    <button
+                      type="button"
+                      onClick={() => setStudyTarget({ conceptId: session.conceptId, title: session.conceptName })}
+                      className="btn-secondary btn-sm"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" /> Open full study guide &amp; add sources
+                    </button>
+                  </div>
+
+                  {activeSession.explanation && (
+                    <p className="prose-answer whitespace-pre-line">{activeSession.explanation}</p>
+                  )}
+
+                  {activeSession.studyGuide?.keyTakeaways?.length > 0 && (
+                    <div className="rounded-xl border bg-subtle/40 p-3.5 text-[13px]">
+                      <div className="font-semibold text-ink">Key points to understand</div>
+                      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-ink-2">
+                        {activeSession.studyGuide.keyTakeaways.map((k: string, idx: number) => <li key={idx}>{k}</li>)}
+                      </ul>
+                    </div>
+                  )}
+
+                  {activeSession.studyGuide?.prerequisites?.filter((p: any) => p.needsWork).length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+                      <span className="font-medium text-ink">Foundations to review first:</span>
+                      {activeSession.studyGuide.prerequisites.filter((p: any) => p.needsWork).map((p: any) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setStudyTarget({ conceptId: p.id, title: p.name, domain: p.domain })}
+                          className="badge-pill border-warn-line bg-warn-tint text-warn hover:border-accent"
+                        >
+                          {p.name} ({p.masteryPct}%)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeSession.studyGuide?.sources?.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-ink-3">Grounded in your documents:</div>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {activeSession.studyGuide.sources.slice(0, 4).map((src: any, i: number) => (
+                          <div key={src.resourceId || i} className="rounded-lg border p-3 text-xs">
+                            <div className="flex items-center justify-between gap-2 font-semibold text-ink">
+                              <span className="truncate">{src.resourceTitle}</span>
+                              {src.resourceId && (
+                                <Link
+                                  to={`/resources/${encodeURIComponent(src.resourceId)}?page=${src.passages?.[0]?.pageNumber || 1}`}
+                                  className="text-link shrink-0"
+                                >
+                                  p. {src.passages?.[0]?.pageNumber || 1} <ExternalLink className="inline h-3 w-3" />
+                                </Link>
+                              )}
+                            </div>
+                            {src.passages?.[0]?.content && (
+                              <p className="mt-1.5 line-clamp-4 leading-relaxed text-ink-2">{src.passages[0].content}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-ink-2">
+                      No uploaded document covers <strong>{session.conceptName}</strong> yet — click <strong>Open full study guide &amp; add sources</strong> to pull open reading material or paste notes.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -396,6 +465,7 @@ export default function IntelligencePage() {
                     onApprove={() => handleApproveWorkflow(w.workflow.id)}
                     onReplan={() => handleReplanGoal(w.workflow.goalId)}
                     onControl={(action) => handleWorkflowControl(w.workflow.id, action)}
+                    onStudy={(cid, cname) => setStudyTarget({ conceptId: cid, title: cname })}
                   />
                 ))}
               </div>
@@ -420,6 +490,15 @@ export default function IntelligencePage() {
               <li key={d.id} className="py-2.5">
                 <div className="flex items-center justify-between gap-2"><span className="font-medium">{d.conceptName}</span><StatusBadge status={d.severity} /></div>
                 <p className="text-ink-2">{d.diagnosisMessage}</p>
+                {d.conceptId && (
+                  <button
+                    type="button"
+                    onClick={() => setStudyTarget({ conceptId: d.conceptId, title: d.conceptName })}
+                    className="text-link mt-1 text-xs font-medium"
+                  >
+                    Study {d.conceptName} &amp; sources →
+                  </button>
+                )}
               </li>
             )} />
             <HistoryCard title="Learning memory" items={memories} empty="What works for you is remembered here over time." render={(m) => (
@@ -459,6 +538,14 @@ export default function IntelligencePage() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {studyTarget && (
+        <StudyDrawer
+          target={studyTarget}
+          onClose={() => setStudyTarget(null)}
+          onMaterialAdded={loadAll}
+        />
       )}
     </Page>
   );

@@ -20,6 +20,9 @@ public final class WebPageText {
     private static final String NOT_CONTENT = "script, style, noscript, template, nav, footer, aside, form, select, svg, iframe, dialog, "
             + "[role=navigation], [role=banner], [role=contentinfo], [role=complementary], [role=search], [role=dialog], "
             + "[hidden], [aria-hidden=true], "
+            // Navigation sidebars, breadcrumbs, TOCs, cookie banners, ads
+            + "[class*=sidebar], [id*=sidebar], [class*=navbar], [id*=navbar], [class*=breadcrumb], [class*=toc], [id*=toc], "
+            + "[class*=advert], [id*=advert], [class*=cookie], .left-menu, .right-bar, .chapters, .chapter-list, .tutorial-toc, "
             // MediaWiki: edit links, notices, footnotes and literature
             + "sup.reference, .mw-editsection, .navbox, .ambox, .hatnote, .shortdescription, .reflist, .refbegin, .references, .printfooter, #siteSub";
     private static final Set<String> BLOCKS = Set.of("address", "article", "blockquote", "center", "dd", "details", "div", "dl", "dt",
@@ -27,6 +30,7 @@ public final class WebPageText {
             "summary", "table", "ul");
     /** Labels of controls that some pages do not mark as such */
     private static final Set<String> CONTROLS = Set.of("advertisement", "advertisements", "print page", "previous", "next", "previous next",
+            "print page previous next advertisements", "previous page", "next page",
             "close", "share", "copy", "edit", "comment", "comments", "table of contents", "skip to content", "back to top");
     /** Share of a block's text that is links, from which it is a menu */
     private static final double MENU_LINK_SHARE = 0.6;
@@ -85,8 +89,11 @@ public final class WebPageText {
         if (links.isEmpty() || text == 0) return false;
         int linked = links.stream().mapToInt(a -> a.text().length()).sum();
         double share = (double) linked / text;
-        // A single link that is all of its block ("Next chapter") is navigation too, unless it is a heading
+        long sentenceStops = block.text().chars().filter(ch -> ch == '.' || ch == '?' || ch == '!').count();
+        // A single link that is all of its block ("Next chapter") is navigation too, unless it is a heading;
+        // also catch link-heavy TOC/sidebar blocks whose non-link section headers dilute share slightly below 0.6.
         return share >= MENU_LINK_SHARE && links.size() >= MENU_MIN_LINKS
+                || links.size() >= 6 && share >= 0.42 && sentenceStops <= 1
                 || share > 0.95 && !isHeading(block) && block.select("h1, h2, h3, h4, h5, h6").isEmpty();
     }
 
@@ -153,9 +160,17 @@ public final class WebPageText {
     }
 
     private static void add(String text, List<String> blocks) {
-        String label = text.toLowerCase(Locale.ROOT);
-        if (text.isBlank() || CONTROLS.contains(label) || label.matches("last updated\\b.{0,30}")) return;
-        blocks.add(text.replaceAll("\\n\\s*\\n+", "\n"));
+        String clean = text
+                .replaceAll("(?i)\\bPrint Page\\s+Previous\\s+Next\\s+Advertisements\\b", " ")
+                .replaceAll("(?i)\\b(?:Print Page|Previous Next|Previous Page|Next Page|Advertisements?)\\s*$", "")
+                .trim();
+        String label = clean.toLowerCase(Locale.ROOT);
+        if (clean.isBlank() || CONTROLS.contains(label) || label.matches("last updated\\b.{0,30}")) return;
+        // Drop flat unpunctuated nav/sidebar link dumps (e.g. 25+ title words with no sentence punctuation)
+        if (words(clean) >= 25 && !clean.contains("\n") && !clean.matches("(?s).*\\S[.?!:;](?:\\s|$).*")) {
+            return;
+        }
+        blocks.add(clean.replaceAll("\\n\\s*\\n+", "\n"));
     }
 
     private static String spaced(Element inline) {

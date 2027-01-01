@@ -290,7 +290,7 @@ function AppShell() {
             <button type="button" onClick={() => setDrawer(true)} aria-label="Open navigation" className="btn-ghost btn-icon md:hidden"><Menu className="h-[18px] w-[18px]" /></button>
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
               {group && (
-                <span className="flex shrink-0 items-center gap-1.5 text-ink-3 max-lg:hidden">{group.title} <ChevronRight className="h-3.5 w-3.5" /></span>
+                <span className="hidden shrink-0 items-center gap-1.5 text-ink-3 2xl:flex">{group.title} <ChevronRight className="h-3.5 w-3.5" /></span>
               )}
               {nested
                 ? <Link to={page.to} className="truncate font-medium text-ink-2 hover:text-ink">{page.label}</Link>
@@ -299,11 +299,11 @@ function AppShell() {
             </div>
             <button
               type="button" onClick={() => setSearching(true)} aria-label="Quick search" title="Quick search (Ctrl K)"
-              className="flex h-[34px] shrink-0 items-center gap-2 rounded-lg border bg-canvas px-2.5 text-[13px] text-ink-3 transition-colors duration-150 hover:border-strong hover:text-ink xl:w-52"
+              className="flex h-[34px] shrink-0 items-center gap-2 rounded-lg border bg-canvas px-2.5 text-[13px] text-ink-3 transition-colors duration-150 hover:border-strong hover:text-ink 2xl:w-52"
             >
               <Search className="h-4 w-4" />
-              <span className="flex-1 text-left max-xl:hidden">Search or ask</span>
-              <kbd className="mono-metric rounded border bg-surface px-1.5 text-[11px] leading-[18px] max-xl:hidden">Ctrl K</kbd>
+              <span className="hidden flex-1 text-left 2xl:inline">Search or ask</span>
+              <kbd className="mono-metric hidden rounded border bg-surface px-1.5 text-[11px] leading-[18px] 2xl:inline">Ctrl K</kbd>
             </button>
             <div ref={setActions} className="flex shrink-0 items-center gap-2 empty:hidden" />
           </header>

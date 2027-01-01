@@ -20,7 +20,11 @@ public final class InterviewViews {
     public record StartSession(String roleId, String targetCompany, List<String> focusConceptIds, Integer questionCount) {}
 
     /** All fields are optional: without a concept, the most important gap that was not asked about yet is next. */
-    public record GenerateQuestions(String conceptId, List<Difficulty> difficulties, Integer count) {}
+    public record GenerateQuestions(String conceptId, List<Difficulty> difficulties, Integer count, Boolean spreadConcepts) {
+        public GenerateQuestions(String conceptId, List<Difficulty> difficulties, Integer count) {
+            this(conceptId, difficulties, count, null);
+        }
+    }
 
     public record SubmitAnswer(String answer) {}
 

@@ -12,6 +12,7 @@ from app.config import EMBEDDING_MODEL, EMBEDDING_DIMENSION
 from app.services import chunking
 from app.services.citations import remove_invalid_citations, split_claims, split_sentences
 from app.services.ollama_client import ollama_client
+from app.services.text_cleaner import clean_passage, is_clean_statement
 
 logger = logging.getLogger(__name__)
 
@@ -350,16 +351,24 @@ class EmbeddingService:
         q_tokens = set(self._query_tokens(query))
         q_emb = self.generate_embedding(query)
 
-        # Extract candidate sentences with their source passage index
+        # Extract clean candidate sentences with their source passage index (skipping navbar/boilerplate noise)
         candidates = []
         for idx, p in enumerate(passages[:6], start=1):
-            content = (p.get("content") or "").strip()
-            if not content:
+            cleaned_content = clean_passage((p.get("content") or "").strip())
+            if not cleaned_content:
                 continue
-            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", content) if len(s.strip().split()) >= 5]
-            if not sents:
-                sents = [content[:350]]
-            for s in sents[:12]:
+            raw_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cleaned_content) if len(s.strip().split()) >= 5]
+            clean_sents = [s for s in raw_sents if is_clean_statement(s)]
+            if not clean_sents:
+                clean_sents = [
+                    s for s in raw_sents
+                    if s[:1].isupper() and not re.match(r"^(?:Examples?\s+include\b|Target\s+Audience|Frequently\s+Asked)", s, re.I)
+                ]
+            if not clean_sents and raw_sents:
+                clean_sents = raw_sents
+            if not clean_sents:
+                clean_sents = [cleaned_content[:350]]
+            for s in clean_sents[:12]:
                 candidates.append({
                     "index": idx,
                     "chunkId": p.get("chunkId"),
@@ -439,9 +448,9 @@ class EmbeddingService:
         ]
         llm_answer = self._synthesize_with_ollama(query, numbered_for_llm)
 
-        # Extractive grounded answer (100% verbatim from sources, zero hallucination)
+        # Extractive grounded answer (100% verbatim from sources, combining top coherent sentences)
         key_points = [f"{s['sentence']} [{s['index']}]" for s in selected]
-        direct_answer = key_points[0] if key_points else ""
+        direct_answer = " ".join(key_points[:2]) if key_points else ""
 
         nli_verified = False
         nli_score = 0.0

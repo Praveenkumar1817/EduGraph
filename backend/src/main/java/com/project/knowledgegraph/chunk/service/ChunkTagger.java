@@ -1,5 +1,7 @@
 package com.project.knowledgegraph.chunk.service;
 
+import com.project.knowledgegraph.resource.service.AiServiceClient;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
@@ -9,6 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 /** Links passages to the concepts they are about, and their resource to the same concepts. */
 @Service
@@ -16,14 +19,24 @@ public class ChunkTagger {
 
     private final Neo4jClient neo4jClient;
     private final TransactionTemplate transaction;
+    private final AiServiceClient aiServiceClient;
 
-    public ChunkTagger(Neo4jClient neo4jClient, @Qualifier("neo4jTransactionManager") PlatformTransactionManager transactionManager) {
+    /** For concepts that all have an embedding already. */
+    public ChunkTagger(Neo4jClient neo4jClient, PlatformTransactionManager transactionManager) {
+        this(neo4jClient, transactionManager, null);
+    }
+
+    @Autowired
+    public ChunkTagger(Neo4jClient neo4jClient, @Qualifier("neo4jTransactionManager") PlatformTransactionManager transactionManager,
+                       AiServiceClient aiServiceClient) {
+        this.aiServiceClient = aiServiceClient;
         this.neo4jClient = neo4jClient;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
     /** @return how many concepts the stored passage was linked to */
     public int tag(String chunkId) {
+        embedNewConcepts();
         Map<String, Object> chunk = neo4jClient.query("MATCH (ch:Chunk {id: $id}) RETURN ch.content AS content")
                 .bind(chunkId).to("id").fetch().one().orElse(Map.of());
         List<ConceptMatcher.Candidate> matches = ConceptMatcher.match((String) chunk.get("content"), candidates(chunkId));
@@ -70,6 +83,31 @@ public class ChunkTagger {
                     """).bind(resourceId).to("id").bind(before.stream().distinct().toList()).to("before").run();
             return Map.<String, Object>of("chunks", chunkIds.size(), "linksBefore", before.size(), "linksAfter", after);
         });
+    }
+
+    /**
+     * Concepts from the seed or added by hand have no embedding, and without one no passage is ever linked to them.
+     * They get it here and not when they are created, because the AI service may not run then.
+     */
+    private void embedNewConcepts() {
+        if (aiServiceClient == null) return;
+        List<Map<String, Object>> missing = List.copyOf(neo4jClient.query("""
+                MATCH (c:Concept)
+                WHERE c.embedding IS NULL AND c.name IS NOT NULL AND coalesce(c.status, 'VERIFIED') = 'VERIFIED'
+                RETURN c.id AS id, c.name + CASE WHEN trim(coalesce(c.description, '')) = '' THEN '' ELSE ': ' + c.description END AS text
+                LIMIT 200
+                """).fetch().all());
+        if (missing.isEmpty()) return;
+        List<List<Double>> embeddings = aiServiceClient.generateBatchEmbeddings(missing.stream().map(c -> (String) c.get("text")).toList());
+        if (embeddings.size() != missing.size()) return;
+        neo4jClient.query("""
+                UNWIND $concepts AS new
+                MATCH (c:Concept {id: new.id})
+                SET c.embedding = new.embedding
+                """)
+                .bind(IntStream.range(0, missing.size())
+                        .mapToObj(i -> Map.of("id", missing.get(i).get("id"), "embedding", embeddings.get(i))).toList()).to("concepts")
+                .run();
     }
 
     private List<ConceptMatcher.Candidate> candidates(String chunkId) {

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { useSearchParams } from 'react-router-dom';
-import { CircleAlert } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { BookOpen, CircleAlert } from 'lucide-react';
 import { LoadError, Notice, reasonOf, Skeleton } from '../kit';
+import StudyDrawer, { type StudyTarget } from '../StudyDrawer';
 import ConvertGoalModal from './ConvertGoalModal';
 import InterviewDrillPanel from './InterviewDrillPanel';
 import InterviewHistoryPanel from './InterviewHistoryPanel';
@@ -27,6 +28,7 @@ export default function RoleDrills({ userId }: { userId: string }) {
   const [busy, setBusy] = useState<'analyze' | 'start' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [converting, setConverting] = useState(false);
+  const [studyTarget, setStudyTarget] = useState<StudyTarget | null>(null);
   const auditRef = useRef<HTMLDivElement>(null);
   const headers = { 'X-User-Id': userId };
 
@@ -197,17 +199,41 @@ export default function RoleDrills({ userId }: { userId: string }) {
                       </div>
                       <p className="mt-1.5 leading-relaxed text-ink-2">{item.keyTakeaway}</p>
                       {item.sourceTitle && (
-                        <div className="mt-1 text-[11px] text-ink-3">Source: {item.sourceTitle} (p.{item.sourcePage || 1})</div>
+                        <div className="mt-1 text-[11px] text-ink-3">
+                          Source:{' '}
+                          {item.resourceId ? (
+                            <Link to={`/resources/${item.resourceId}?page=${item.sourcePage || 1}`} className="text-link">
+                              {item.sourceTitle} (p.{item.sourcePage || 1})
+                            </Link>
+                          ) : (
+                            <>{item.sourceTitle} (p.{item.sourcePage || 1})</>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => start(item.conceptId)}
-                      className="btn-secondary btn-sm w-fit"
-                    >
-                      Drill {item.conceptName}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {item.hasMaterial !== false ? (
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => start(item.conceptId)}
+                          className="btn-secondary btn-sm w-fit"
+                        >
+                          Drill {item.conceptName}
+                        </button>
+                      ) : (
+                        <Link to="/resources?upload=1" className="text-link w-fit text-xs">
+                          Upload notes on {item.conceptName} →
+                        </Link>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setStudyTarget({ conceptId: item.conceptId, title: item.conceptName })}
+                        className="btn-ghost btn-sm text-xs"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" /> Study guide
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -219,6 +245,13 @@ export default function RoleDrills({ userId }: { userId: string }) {
 
       {converting && (
         <ConvertGoalModal concepts={session || !report ? undefined : goalGaps(report.gaps).map((g) => g.conceptName)} onConvert={convert} onClose={() => setConverting(false)} />
+      )}
+      {studyTarget && (
+        <StudyDrawer
+          target={studyTarget}
+          onClose={() => setStudyTarget(null)}
+          onMaterialAdded={() => { if (roleId) refresh(roleId); }}
+        />
       )}
     </>
   );

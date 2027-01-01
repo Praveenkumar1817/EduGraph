@@ -201,10 +201,13 @@ export function mergeQuestions(known: readonly Question[], incoming: readonly Qu
  * What to ask the server for next. A drill walks through several concepts, so one request never takes up all of its
  * questions; with a difficulty chosen, there is one of that kind for each concept.
  */
-export function questionRequest(session: Pick<InterviewSession, 'questionCount'>, asked: number, difficulty: Difficulty | null) {
+export function questionRequest(session: Pick<InterviewSession, 'questionCount' | 'focusArea'>, asked: number, difficulty: Difficulty | null) {
   if (difficulty) return { difficulties: [difficulty], count: 1 };
   const left = session.questionCount - asked;
-  return { count: left > 0 ? Math.min(PER_CONCEPT, left) : PER_CONCEPT };
+  const count = left > 0 ? left : PER_CONCEPT;
+  return session.focusArea
+    ? { count: Math.min(PER_CONCEPT, count) }
+    : { count, spreadConcepts: true };
 }
 
 /** The gap to close before this concept, or null if nothing stands in its way. */

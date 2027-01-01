@@ -55,11 +55,16 @@ test('questions that come in twice are kept once, with their latest state', () =
   assert.deepEqual(merged.map((q) => [q.id, q.attempts.length]), [['a', 1], ['b', 0], ['c', 0]]);
 });
 
-test('a drill moves on to another concept instead of asking everything about one', () => {
-  assert.deepEqual(questionRequest({ questionCount: 5 }, 0, null), { count: 3 });
-  assert.deepEqual(questionRequest({ questionCount: 5 }, 3, null), { count: 2 });
-  assert.deepEqual(questionRequest({ questionCount: 5 }, 5, null), { count: 3 }); // more than planned, on request
+test('a drill spreads over the concepts of the role instead of asking everything about one', () => {
+  assert.deepEqual(questionRequest({ questionCount: 5 }, 0, null), { count: 5, spreadConcepts: true });
+  assert.deepEqual(questionRequest({ questionCount: 5 }, 3, null), { count: 2, spreadConcepts: true });
+  assert.deepEqual(questionRequest({ questionCount: 5 }, 5, null), { count: 3, spreadConcepts: true }); // more than planned, on request
   assert.deepEqual(questionRequest({ questionCount: 5 }, 0, 'PRACTICAL'), { difficulties: ['PRACTICAL'], count: 1 });
+});
+
+test('a drill on one focus area asks at most three questions about a concept at a time', () => {
+  assert.deepEqual(questionRequest({ questionCount: 5, focusArea: 'Databases' }, 0, null), { count: 3 });
+  assert.deepEqual(questionRequest({ questionCount: 5, focusArea: 'Databases' }, 4, null), { count: 1 });
 });
 
 test('the missing prerequisite is the nearest gap in front of a concept', () => {

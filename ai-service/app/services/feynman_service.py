@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from app import config
+from app.services.chunking import is_heading
 from app.services.embedding_service import embedding_service
 
 ENTAILED, CONTRADICTED, UNSUPPORTED = "ENTAILED", "CONTRADICTED", "UNSUPPORTED"
@@ -25,6 +26,7 @@ _EVIDENCE_PER_CLAIM = 5
 _MAX_KEY_POINTS = 6
 _MIN_NAMING_FACTS = 2
 _DUPLICATE_SIMILARITY = 0.9
+_MAX_SENTENCE_PAIRS = 40
 
 _NOT_ABBREVIATION = r"(?<!e\.g\.)(?<!i\.e\.)(?<!etc\.)(?<!vs\.)(?<!\b[A-Z]\.)"
 # Students do not reliably start a sentence with a capital letter, sources do.
@@ -132,16 +134,27 @@ def split_claims(concept_name: str, explanation: str) -> List[str]:
 
 
 def _is_statement(text: str) -> bool:
-    """Keeps prose, and drops headings, questions, code, links and page watermarks."""
+    """Keeps clean prose, and drops headings, questions, code, links, chrome and lowercase fragments."""
     if not 4 <= len(text.split()) <= 60 or text.endswith(("?", ":", ";")):
         return False
+    if not text[0].isupper():
+        return False
     if re.search(r"https?:|www\.|@\w", text):
+        return False
+    if re.search(
+        r"\b(?:whiteboard|online compilers|print page|previous next|quick guide resources|target audience|"
+        r"frequently asked|this tutorial|upcoming chapters)\b",
+        text, re.IGNORECASE,
+    ):
         return False
     return sum(ch.isalpha() or ch == " " for ch in text) / len(text) >= 0.8
 
 
-def extract_facts(chunks: Sequence[dict]) -> List[Fact]:
-    """The distinct statements of the passages, in order."""
+def extract_facts(chunks: Sequence[dict], drop_headings: bool = False) -> List[Fact]:
+    """The distinct statements of the passages, in order.
+
+    A heading directly above a paragraph stays in front of its first sentence, unless `drop_headings` is set.
+    """
     facts: Dict[str, Fact] = {}
     for chunk in chunks:
         before = ""
@@ -149,6 +162,10 @@ def extract_facts(chunks: Sequence[dict]) -> List[Fact]:
             piece = piece.strip()
             if piece.startswith("#"):  # a Markdown heading; the text may follow on the next line
                 piece = piece.partition("\n")[2].strip()
+            heading, _, rest = piece.partition("\n")
+            # "It is ..." right below a heading needs the heading to be understood
+            if drop_headings and rest[:1].isupper() and is_heading(heading) and not _PRONOUN_START.match(rest):
+                piece = rest.strip()
             fact = Fact(_LIST_MARKER.sub("", piece), index, chunk, before)
             if fact.names_subject:
                 before = fact.text
@@ -276,6 +293,24 @@ def _classify(claim: str, previous: Optional[str], concept_name: str, judged: Li
 
 # --- coverage --------------------------------------------------------------------------------
 
+def _subject_score(concept_name: str, sentence: str) -> float:
+    """Bonus when a sentence clearly defines or focuses on concept_name rather than mentioning it incidentally."""
+    lower = sentence.lower()
+    c_lower = concept_name.lower().strip()
+    if not c_lower:
+        return 0.0
+    score = 0.0
+    if re.match(rf"^(?:(?:a|an|the|in)\s+)?{re.escape(c_lower)}s?\b", lower):
+        score += 0.20
+    elif c_lower in lower[:48]:
+        score += 0.12
+    # Penalize sentences that open by defining a *different* term (e.g. "Spooling is...")
+    m = re.match(r"^(?:(?:A|An|The)\s+)?([A-Za-z][A-Za-z0-9\s-]{2,28}?)\s+(?:is|are|refers to|means)\b", sentence)
+    if m and c_lower not in m.group(1).lower():
+        score -= 0.18
+    return score
+
+
 def _key_points(concept_name: str, facts: List[Fact], fact_vectors, concept_vector,
                 limit: int = _MAX_KEY_POINTS) -> List[int]:
     """The statements closest to the concept, without repetitions of each other.
@@ -284,7 +319,8 @@ def _key_points(concept_name: str, facts: List[Fact], fact_vectors, concept_vect
     when there are few of those do others count that are almost as close to it.
     """
     concept = {_stem(w) for w in _words(concept_name)}
-    relevance = [embedding_service._cosine(concept_vector, v) for v in fact_vectors]
+    relevance = [embedding_service._cosine(concept_vector, v) + _subject_score(concept_name, f.text)
+                 for f, v in zip(facts, fact_vectors)]
     usable = {i for i, f in enumerate(facts) if f.names_subject} or set(range(len(facts)))
     required = max(relevance[i] for i in usable) - config.FEYNMAN_KEY_POINT_MARGIN
     ranked = sorted(range(len(facts)), key=lambda i: (-relevance[i], i))
@@ -384,6 +420,25 @@ def _feedback(concept_name: str, verdicts: List[Verdict], score: int, missing: i
     return " ".join(parts)
 
 
+@dataclass
+class Assessment:
+    verdicts: List[Verdict]
+    points: List[Fact]
+    covered_facts: set
+
+
+def assess(concept_name: str, claims: List[str], facts: List[Fact]) -> Assessment:
+    """Judges the sentences of an explanation one by one, and finds the key points that they restate."""
+    vectors = embedding_service.generate_embeddings([concept_name, *claims, *(f.text for f in facts)])
+    concept_vector, claim_vectors, fact_vectors = vectors[0], vectors[1:len(claims) + 1], vectors[len(claims) + 1:]
+
+    judged = _judge_all(concept_name, claims, facts, claim_vectors, fact_vectors)
+    verdicts = [_classify(claim, claims[n - 1] if n else None, concept_name, judged[n])
+                for n, claim in enumerate(claims)]
+    points = [facts[i] for i in _key_points(concept_name, facts, fact_vectors, concept_vector)]
+    return Assessment(verdicts, points, _covered_facts(concept_name, verdicts, judged))
+
+
 def evaluate(concept_name: str, explanation: str, chunks: Sequence[dict],
              open_misconceptions: Sequence[dict] = ()) -> dict:
     """Raises ValueError if the explanation or the passages cannot be evaluated.
@@ -399,16 +454,9 @@ def evaluate(concept_name: str, explanation: str, chunks: Sequence[dict],
     if not facts:
         raise ValueError("The material linked to this concept contains no statements to check an explanation against")
 
-    vectors = embedding_service.generate_embeddings([concept_name, *claims, *(f.text for f in facts)])
-    concept_vector, claim_vectors, fact_vectors = vectors[0], vectors[1:len(claims) + 1], vectors[len(claims) + 1:]
-
-    judged = _judge_all(concept_name, claims, facts, claim_vectors, fact_vectors)
-    verdicts = [_classify(claim, claims[n - 1] if n else None, concept_name, judged[n])
-                for n, claim in enumerate(claims)]
-
-    points = [facts[i] for i in _key_points(concept_name, facts, fact_vectors, concept_vector)]
-    covered_facts = _covered_facts(concept_name, verdicts, judged)
-    is_covered = [p in covered_facts for p in points]
+    assessment = assess(concept_name, claims, facts)
+    verdicts, points = assessment.verdicts, assessment.points
+    is_covered = [p in assessment.covered_facts for p in points]
     score = round(100 * sum(is_covered) / len(points))
     wrong = [v for v in verdicts if v.classification == CONTRADICTED]
     repeated, corrected = _compare_with_known(verdicts, open_misconceptions)
@@ -424,3 +472,47 @@ def evaluate(concept_name: str, explanation: str, chunks: Sequence[dict],
         "overall_feedback": _feedback(concept_name, verdicts, score, is_covered.count(False)),
         "corrected_misconception_ids": corrected,
     }
+
+
+# --- two sources ------------------------------------------------------------------------------
+
+def _names_subject_of(sentence: str, other: str) -> bool:
+    """Whether the other sentence mentions what this one is about. HTTPS is not the plural of HTTP."""
+    if not _same_subject(sentence, None, "", other):
+        return False
+    subject = next((w for w in re.findall(r"[\w'-]+", sentence) if _words(w)), "")
+    return not (len(subject) > 1 and subject.isupper()) or re.search(rf"\b{re.escape(subject)}\b", other) is not None
+
+
+def find_contradiction(text_a: str, text_b: str) -> Optional[dict]:
+    """The clearest pair of sentences of two passages that cannot both be true, or None.
+
+    Passages about one subject are similar whether they agree or not, and compared as a whole they nearly always look
+    neutral to the NLI model. Only single sentences show a contradiction. The limits are stricter than for the loose
+    wording of a student: two correct sources must not be accused of contradicting each other.
+    """
+    facts_a, facts_b = ([f for f in extract_facts([{"content": t}], drop_headings=True) if f.names_subject] for t in (text_a, text_b))
+    if not facts_a or not facts_b:
+        return None
+    vectors = embedding_service.generate_embeddings([f.text for f in facts_a + facts_b])
+    close = sorted(
+        ((similarity, a.text, b.text)
+         for a, va in zip(facts_a, vectors) for b, vb in zip(facts_b, vectors[len(facts_a):])
+         if (similarity := embedding_service._cosine(va, vb)) >= config.SOURCE_CONTRADICTION_SIMILARITY_MIN
+         and (_names_subject_of(a.text, b.text) or _names_subject_of(b.text, a.text))),
+        reverse=True)[:_MAX_SENTENCE_PAIRS]
+    scores = _nli([(a, b) for _, a, b in close] + [(b, a) for _, a, b in close])
+    compared = list(zip(close, scores, scores[len(close):]))
+    # A sentence that the other source confirms just as closely is only understood differently somewhere else in it
+    confirmed: Dict[str, float] = {}
+    for (similarity, a, b), ab, ba in reversed(compared):
+        if max(ab["ENTAILMENT"], ba["ENTAILMENT"]) >= config.FEYNMAN_ENTAILMENT_MIN:
+            confirmed[a] = confirmed[b] = similarity
+    found = [(min(ab["CONTRADICTION"], ba["CONTRADICTION"]), similarity, a, b)
+             for (similarity, a, b), ab, ba in compared
+             if max(confirmed.get(a, 0.0), confirmed.get(b, 0.0)) < similarity - config.FEYNMAN_CONTRADICTION_MARGIN]
+    found = [f for f in found if f[0] >= config.SOURCE_CONTRADICTION_MIN]
+    if not found:
+        return None
+    confidence, _, a, b = max(found, key=lambda f: f[0] * f[1])
+    return {"sentence_a": a, "sentence_b": b, "confidence": round(confidence, 3)}

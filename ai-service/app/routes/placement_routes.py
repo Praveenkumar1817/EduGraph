@@ -8,6 +8,7 @@ from typing import Dict, List, Literal, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from app.knowledge import topics
 from app.knowledge.competencies import BY_ID, COMPETENCIES, as_dict
 from app.routes.interview_routes import Citation, OpenMisconception, SourceChunk
 from app.services import interview_task_service, job_description_service, open_sources, role_service, task_evaluation_service
@@ -47,6 +48,12 @@ class StudyPagesRequest(BaseModel):
     concepts: List[str] = Field(default_factory=list, max_length=40)
     excludeUrls: List[str] = Field(default_factory=list, max_length=200)
     limit: int = Field(1, ge=1, le=3)
+
+
+class StudyGuideRequest(BaseModel):
+    competencyId: Optional[str] = Field(None, max_length=80)
+    conceptName: Optional[str] = Field(None, max_length=200)
+    domain: Optional[str] = Field(None, max_length=120)
 
 
 class TaskConcept(GraphConcept):
@@ -236,6 +243,49 @@ def analyse_role(request: AnalyseRoleRequest):
 def study_pages(request: StudyPagesRequest):
     """Texts from an open encyclopedia to read up on a skill, with their address and licence."""
     return _answer("The search for study material", lambda: {"pages": role_service.study_pages(request.name, request.concepts, request.excludeUrls, request.limit)})
+
+
+def _serialize_topic(topic: topics.Topic) -> dict:
+    return {
+        "id": topic.id,
+        "name": topic.name,
+        "competencies": list(topic.competencies),
+        "concepts": list(topic.concepts),
+        "overviewQuestion": topic.question,
+        "deeperQuestion": topic.deeper,
+        "corePoints": [{"id": p.id, "dimension": p.dimension, "fact": p.fact, "probe": p.probe} for p in topic.core],
+        "deepPoints": [{"id": p.id, "dimension": p.dimension, "fact": p.fact, "probe": p.probe} for p in topic.deep],
+    }
+
+
+@router.post("/study-guide")
+def study_guide(request: StudyGuideRequest):
+    """Returns curated core & deep engineering points and self-check questions matching a concept or competency."""
+    matched: List[topics.Topic] = []
+    cid = (request.competencyId or "").strip().lower()
+    if cid:
+        matched.extend(topics.for_competency(cid))
+
+    cname = (request.conceptName or "").strip().lower()
+    if cname:
+        cname_words = [w for w in cname.replace("-", " ").replace("_", " ").split() if len(w) >= 3]
+        for t in topics.TOPICS:
+            if t in matched:
+                continue
+            concept_match = any(c.lower() == cname or c.lower() in cname or cname in c.lower() for c in t.concepts)
+            name_match = cname in t.name.lower() or any(w in t.name.lower() for w in cname_words if len(w) >= 5)
+            fact_match = any(cname in p.fact.lower() for p in (*t.core, *t.deep))
+            if concept_match or name_match or fact_match:
+                matched.append(t)
+
+    if not matched and request.domain:
+        dom = request.domain.strip().lower()
+        dom_map = {"os": "os", "operating systems": "os", "dbms": "dbms", "databases": "dbms",
+                   "sql": "sql", "cn": "networking", "dsa": "dsa", "oop": "java", "java": "java"}
+        comp_key = dom_map.get(dom, dom)
+        matched.extend(topics.for_competency(comp_key)[:2])
+
+    return {"found": len(matched) > 0, "topics": [_serialize_topic(t) for t in matched[:3]]}
 
 
 @router.post("/tasks/next", response_model=NextTaskResponse)

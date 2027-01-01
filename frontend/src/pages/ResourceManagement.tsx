@@ -89,7 +89,8 @@ export default function ResourceManagement() {
       if (d.warnings?.length > 0) {
         lines.push('## Flagged Conflicts / Deviations');
         d.warnings.forEach((w: any) => {
-          lines.push(`- **${w.conceptName}:** ${w.sourceA} vs. ${w.sourceB} (similarity ${w.similarity})`);
+          lines.push(`- **${w.conceptName}:** ${w.sourceA} vs. ${w.sourceB}`);
+          if (w.sentenceA) lines.push(`  - ${w.sourceA}: "${w.sentenceA}"`, `  - ${w.sourceB}: "${w.sentenceB}"`);
         });
         lines.push('');
       }
@@ -261,25 +262,25 @@ export default function ResourceManagement() {
         <span><span className="font-medium">Drop a file here</span>, or choose one. <span className="text-ink-3">PDF, DOCX, PPTX, MD, TXT or a website.</span></span>
       </button>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full sm:w-64">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
           <input type="search" aria-label="Search the library" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Title, topic or description" className="field !pl-8" />
         </div>
-        {topics.length > 0 && (
-          <div role="group" aria-label="Topic folders" className="flex min-w-0 max-w-full flex-1 gap-1 overflow-x-auto">
-            <button aria-pressed={selectedTopic === 'ALL'} onClick={() => setSelectedTopic('ALL')} className={`h-8 px-3 text-[13px] ${navItem(selectedTopic === 'ALL')}`}>All <Count>{resources.length}</Count></button>
-            {topics.map(t => (
-              <button key={t} aria-pressed={selectedTopic === t} onClick={() => setSelectedTopic(t)} className={`h-8 px-3 text-[13px] ${navItem(selectedTopic === t)}`}>
-                <Folder className="h-3.5 w-3.5" /> {t} <Count>{resources.filter(r => (r.topic || 'General') === t).length}</Count>
-              </button>
-            ))}
-          </div>
-        )}
         {resources.length > 0 && (
-          <button onClick={() => handleExportTopicCheatSheet(selectedTopic)} className="btn-secondary"><Download className="h-4 w-4" /> Export Cheat-Sheet</button>
+          <button onClick={() => handleExportTopicCheatSheet(selectedTopic)} className="btn-secondary shrink-0"><Download className="h-4 w-4" /> Export Cheat-Sheet</button>
         )}
       </div>
+      {topics.length > 0 && (
+        <div role="group" aria-label="Topic folders" className="flex flex-wrap gap-1.5">
+          <button aria-pressed={selectedTopic === 'ALL'} onClick={() => setSelectedTopic('ALL')} className={`h-8 px-3 text-[13px] ${navItem(selectedTopic === 'ALL')}`}>All <Count>{resources.length}</Count></button>
+          {topics.map(t => (
+            <button key={t} aria-pressed={selectedTopic === t} onClick={() => setSelectedTopic(t)} className={`h-8 px-3 text-[13px] ${navItem(selectedTopic === t)}`}>
+              <Folder className="h-3.5 w-3.5" /> {t} <Count>{resources.filter(r => (r.topic || 'General') === t).length}</Count>
+            </button>
+          ))}
+        </div>
+      )}
 
       {loading ? (
         <div role="status" aria-label="Loading" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="skeleton-pulse h-44" />)}</div>

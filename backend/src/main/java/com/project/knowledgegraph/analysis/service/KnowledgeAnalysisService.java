@@ -10,6 +10,22 @@ import java.util.*;
 @Service
 public class KnowledgeAnalysisService {
 
+    /** Passages less similar than this, on Neo4j's scale from 0 to 1, have hardly a sentence about the same thing. */
+    static final double COMPARABLE = 0.85;
+    /** Comparing two passages takes the NLI model about a third of a second. */
+    static final int COMPARISONS_PER_CALL = 10;
+    private static final String COMPARABLE_PAIRS = """
+            MATCH (ch1:Chunk)-[:MENTIONS]->(:Concept)<-[:MENTIONS]-(ch2:Chunk)
+            WHERE ch1.resourceId < ch2.resourceId
+              AND ch1.embedding IS NOT NULL
+              AND ch2.embedding IS NOT NULL
+              AND ch1.content <> ch2.content
+            WITH DISTINCT ch1, ch2
+            WHERE NOT EXISTS { MATCH (ch1)-[done:REVIEWED_DEVIATION]-(ch2) WHERE done.comparedAt IS NOT NULL }
+            WITH ch1, ch2, vector.similarity.cosine(ch1.embedding, ch2.embedding) AS similarity
+            WHERE similarity >= $comparable
+            """;
+
     private final Neo4jClient neo4jClient;
     private final AiServiceClient aiServiceClient;
     private final GraphMetricsService graphMetricsService;
@@ -67,6 +83,12 @@ public class KnowledgeAnalysisService {
             }
         }
 
+        List<Map<String, Object>> conflicts = SourceConflicts.list(neo4jClient);
+        Set<Object> contestedIds = new HashSet<>();
+        for (Map<String, Object> conflict : conflicts) {
+            if (!"ALTERNATIVE_EXPLANATION".equals(conflict.get("reviewStatus"))) contestedIds.add(conflict.get("conceptId"));
+        }
+
         int highCount = 0;
         int singleSourceCount = 0;
         int contestedCount = 0;
@@ -98,7 +120,7 @@ public class KnowledgeAnalysisService {
             } else if (resourceCount == 1) {
                 confidenceLevel = "SINGLE_SOURCE";
                 singleSourceCount++;
-            } else if (avgSim != null && avgSim < 0.55) {
+            } else if (contestedIds.contains(id)) {
                 confidenceLevel = "CONTESTED";
                 contestedCount++;
             } else {
@@ -153,33 +175,6 @@ public class KnowledgeAnalysisService {
             }
         }
 
-        // Cross-source semantic deviations / potential conflicts + expert review status
-        List<Map<String, Object>> conflicts = new ArrayList<>(
-                neo4jClient.query("""
-                        MATCH (ch1:Chunk)-[:MENTIONS]->(c:Concept)<-[:MENTIONS]-(ch2:Chunk)
-                        WHERE ch1.resourceId < ch2.resourceId
-                          AND ch1.embedding IS NOT NULL
-                          AND ch2.embedding IS NOT NULL
-                        WITH c, ch1, ch2, vector.similarity.cosine(ch1.embedding, ch2.embedding) AS similarity
-                        WHERE similarity < 0.55
-                        MATCH (r1:Resource {id: ch1.resourceId}), (r2:Resource {id: ch2.resourceId})
-                        OPTIONAL MATCH (ch1)-[rev:REVIEWED_DEVIATION]-(ch2)
-                        RETURN c.name AS conceptName,
-                               round(similarity * 1000.0) / 1000.0 AS similarity,
-                               coalesce(rev.status, 'UNREVIEWED') AS reviewStatus,
-                               rev.nliLabel AS nliLabel,
-                               rev.nliConfidence AS nliConfidence,
-                               ch1.id AS chunkAId, r1.id AS resAId, r1.title AS resATitle, coalesce(r1.topic, 'General') AS resATopic,
-                               ch1.pageNumber AS pageA, left(ch1.content, 240) AS snippetA,
-                               ch2.id AS chunkBId, r2.id AS resBId, r2.title AS resBTitle, coalesce(r2.topic, 'General') AS resBTopic,
-                               ch2.pageNumber AS pageB, left(ch2.content, 240) AS snippetB
-                        ORDER BY similarity ASC
-                        LIMIT 20
-                        """)
-                        .fetch()
-                        .all()
-        );
-
         // Pillar 2: Missing relationship suggestions based on chunk co-occurrence
         List<Map<String, Object>> missingLinks = new ArrayList<>(
                 neo4jClient.query("""
@@ -223,6 +218,7 @@ public class KnowledgeAnalysisService {
         summary.put("highConfidenceCount", highCount);
         summary.put("singleSourceCount", singleSourceCount);
         summary.put("contestedCount", contestedCount);
+        summary.put("pendingComparisons", pendingComparisons());
         summary.put("orphanCount", orphanCount);
         summary.put("missingLinksCount", missingLinks.size());
         summary.put("suggestedPrerequisitesCount", suggestedPrerequisites.size());
@@ -520,6 +516,34 @@ public class KnowledgeAnalysisService {
                 .run();
     }
 
+    /**
+     * Compares the next passages of different sources about the same concept, the most similar ones first.
+     *
+     * @return how many were compared and hold a contradiction, how many are left, and whether the AI service answered
+     */
+    public Map<String, Object> compareSources() {
+        Collection<Map<String, Object>> pairs = neo4jClient.query(COMPARABLE_PAIRS + """
+                RETURN ch1.id AS a, ch2.id AS b ORDER BY similarity DESC, a, b LIMIT $limit
+                """)
+                .bind(COMPARABLE).to("comparable").bind(COMPARISONS_PER_CALL).to("limit").fetch().all();
+        int compared = 0;
+        int found = 0;
+        for (Map<String, Object> pair : pairs) {
+            Object label = classifyConflictWithNli((String) pair.get("a"), (String) pair.get("b")).get("label");
+            if ("UNAVAILABLE".equals(label)) break;
+            compared++;
+            if ("CONTRADICTION".equals(label)) found++;
+        }
+        return Map.of("compared", compared, "found", found, "remaining", pendingComparisons(),
+                "available", compared == pairs.size());
+    }
+
+    private long pendingComparisons() {
+        return neo4jClient.query(COMPARABLE_PAIRS + "RETURN count(*) AS pairs")
+                .bind(COMPARABLE).to("comparable").fetchAs(Long.class).one().orElse(0L);
+    }
+
+    /** Compares the sentences of two passages and remembers the result. */
     public Map<String, Object> classifyConflictWithNli(String chunkAId, String chunkBId) {
         Map<String, Object> row = neo4jClient.query("""
                 MATCH (ch1:Chunk {id: $chunkAId}), (ch2:Chunk {id: $chunkBId})
@@ -530,34 +554,28 @@ public class KnowledgeAnalysisService {
                 .fetch()
                 .one()
                 .orElse(null);
-
-        if (row == null) {
+        AiServiceClient.Contradiction result = row == null ? null
+                : aiServiceClient.findContradiction(String.valueOf(row.get("textA")), String.valueOf(row.get("textB")));
+        if (result == null) {
             return Map.of("label", "UNAVAILABLE", "confidence", 0.0);
         }
 
-        AiServiceClient.NliResponse nli = aiServiceClient.classifyNli(
-                String.valueOf(row.get("textA")),
-                String.valueOf(row.get("textB"))
-        );
-        if (nli == null) {
-            return Map.of("label", "UNAVAILABLE", "confidence", 0.0);
-        }
-
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("label", result.label());
+        out.put("confidence", result.confidence());
+        out.put("sentenceA", result.sentenceA());
+        out.put("sentenceB", result.sentenceB());
+        // Setting a property to null removes it, so a pair that no longer conflicts leaves the list
         neo4jClient.query("""
                 MATCH (ch1:Chunk {id: $chunkAId}), (ch2:Chunk {id: $chunkBId})
                 MERGE (ch1)-[rev:REVIEWED_DEVIATION]->(ch2)
-                SET rev.nliLabel = $label, rev.nliConfidence = $conf
+                SET rev.nliLabel = $result.label, rev.nliConfidence = $result.confidence,
+                    rev.sentenceA = $result.sentenceA, rev.sentenceB = $result.sentenceB, rev.comparedAt = datetime()
                 """)
                 .bind(chunkAId).to("chunkAId")
                 .bind(chunkBId).to("chunkBId")
-                .bind(nli.label).to("label")
-                .bind(nli.confidence).to("conf")
+                .bind(out).to("result")
                 .run();
-
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("label", nli.label);
-        out.put("confidence", nli.confidence);
-        out.put("scores", nli.scores);
         return out;
     }
 

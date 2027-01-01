@@ -174,6 +174,45 @@ public class PdfProcessingService {
         return resource;
     }
 
+    /** Saves student-written or pasted study notes directly into the library and indexes their chunks. */
+    public Resource processQuickNote(String title, String content, String difficulty, String topic) throws IOException {
+        if (content == null || content.isBlank()) {
+            throw new IOException("Note content cannot be empty.");
+        }
+        String resolvedTitle = (title != null && !title.isBlank()) ? title.trim() : "Study Notes";
+        String resolvedTopic = (topic != null && !topic.trim().isEmpty() && !"AUTO".equalsIgnoreCase(topic.trim()))
+                ? topic.trim()
+                : null;
+
+        Resource resource = new Resource();
+        resource.setId("res-" + UUID.randomUUID().toString().substring(0, 8));
+        resource.setTitle(resolvedTitle);
+        resource.setDescription("Student study note added from guided study");
+        resource.setResourceType(ResourceType.TEXT);
+        resource.setSource("Quick Study Note");
+        resource.setDifficulty(difficulty != null && !difficulty.isBlank() ? difficulty : "Intermediate");
+        resource.setTopic(resolvedTopic != null ? resolvedTopic : "General");
+        resource.setPublicationDate(LocalDate.now().toString());
+        resource = resourceRepository.save(resource);
+
+        createSectionAndIndexPages(resource, "Study Notes", List.of(content.trim()), null);
+
+        resolvedTopic = resolveFinalTopic(resolvedTopic, resource.getId());
+        String topicFolder = toTopicSlug(resolvedTopic);
+        Path uploadPath = Paths.get(System.getProperty("user.dir"), UPLOAD_DIR).toAbsolutePath().normalize();
+        Path targetDir = uploadPath.resolve(topicFolder);
+        if (!Files.exists(targetDir)) {
+            Files.createDirectories(targetDir);
+        }
+        Path notePath = targetDir.resolve(resource.getId() + "_" + toTopicSlug(resolvedTitle) + ".txt");
+        Files.writeString(notePath, "Title: " + resolvedTitle + "\nTopic: " + resolvedTopic + "\n\n" + content.trim(), StandardCharsets.UTF_8);
+
+        resource.setTopic(resolvedTopic);
+        resource.setUrl("/api/files/" + topicFolder + "/" + notePath.getFileName());
+        resourceRepository.updateResourceTopicAndUrl(resource.getId(), resolvedTopic, resource.getUrl());
+        return resource;
+    }
+
     private void createSectionAndIndexPages(Resource resource, String sectionTitle, List<String> pages, String jobId) {
         List<String> cleanedPages = cleanExtractedPages(pages, resource.getTitle());
         int totalPages = Math.max(1, cleanedPages.size());
@@ -283,15 +322,8 @@ public class PdfProcessingService {
                 if (line.matches(".*\\.{4,}\\s*\\d+$")) {
                     continue;
                 }
-                // Strip URLs, emails, @handles, and spaced-out watermarks
-                line = line.replaceAll("(?i)https?://\\S+", " ")
-                        .replaceAll("(?i)www\\.\\S+", " ")
-                        .replaceAll("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", " ")
-                        .replaceAll("(?i)@[a-z0-9_.-]+", " ")
-                        .replaceAll("(?i)\\bw\\s+w\\s+w\\s*\\.\\s*\\S+", " ")
-                        .replaceAll("(?i)\\b(all rights reserved|copyright\\s*©.*|follow us on.*|subscribe to.*)\\b", " ")
-                        .replaceAll("\\s+", " ")
-                        .trim();
+                // Strip URLs, emails, @handles, spaced watermarks, and web tutorial chrome
+                line = stripBoilerplate(line);
 
                 if (line.length() < 3) continue;
                 sb.append(line).append("\n");
@@ -315,6 +347,31 @@ public class PdfProcessingService {
 
     private static String withoutNumbers(String line) {
         return line.replaceAll("\\d+", "#");
+    }
+
+    /** Removes URLs, social handles, PDF split ligatures, and tutorial-site chrome from a line or passage. */
+    public static String stripBoilerplate(String text) {
+        if (text == null || text.isBlank()) return "";
+        String cleaned = text
+                .replaceAll("(?i)https?://\\S+", " ")
+                .replaceAll("(?i)www\\.\\S+", " ")
+                .replaceAll("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", " ")
+                .replaceAll("(?i)@[a-z0-9_.-]+", " ")
+                .replaceAll("(?i)\\bw\\s+w\\s+w\\s*\\.\\s*\\S+", " ")
+                .replaceAll("(?i)\\b(all rights reserved|copyright\\s*©[^\\n]*|follow us on[^\\n]*|subscribe to[^\\n]*)\\b", " ")
+                .replaceAll("(?i)\\bPrint Page\\s+Previous\\s+Next\\s+Advertisements\\b", " ")
+                .replaceAll("(?i)\\b(Home\\s+Whiteboard\\s+Practice\\s+Code\\s+.*?Quick Guide\\s+Resources\\s+Discussion)\\b", " ")
+                .replaceAll("(?i)^(?:[^.?!\\n]*?\\bSelected Reading\\b.*?\\bQuick Guide\\s+Resources\\s+Discussion)\\s+", "")
+                .replaceAll("(?i)^(?:c\\.content\\s+)?Home\\s+Whiteboard\\s+Practice\\s+Code\\b[^.?!]*$", "")
+                .replaceAll("(?i)^Fit Algorithm\\s+Worst Fit Algorithm\\b.*?\\bQuick Guide\\s+Resources\\s+Discussion\\s*", "")
+                .replaceAll("\\bPa\\s+ern\\b", "Pattern")
+                .replaceAll("\\bpro\\s+cess\\s*es\\b", "processes")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (cleaned.length() > 140 && !cleaned.matches(".*[.!?](\\s|$).*")) {
+            return "";
+        }
+        return cleaned;
     }
 
     /** Joins the lines of a paragraph that were only broken at the margin of the page. */

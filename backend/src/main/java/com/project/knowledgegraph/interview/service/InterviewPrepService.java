@@ -154,6 +154,11 @@ public class InterviewPrepService {
         Set<Difficulty> difficulties = request.difficulties() == null || request.difficulties().isEmpty()
                 ? EnumSet.allOf(Difficulty.class) : EnumSet.copyOf(request.difficulties());
         List<InterviewQuestion> asked = questions.findBySessionIdOrderBySequenceOrderAsc(sessionId);
+        if (Boolean.TRUE.equals(request.spreadConcepts())
+                && (request.conceptId() == null || request.conceptId().isBlank())
+                && session.getFocusConceptIds().isEmpty()) {
+            return generateSpreadQuestions(userId, session, asked, difficulties, count);
+        }
         String conceptId = request.conceptId() != null && !request.conceptId().isBlank()
                 ? request.conceptId().trim() : nextConcept(session, asked);
         Concept concept = findConcepts(List.of(conceptId)).get(0);
@@ -196,6 +201,115 @@ public class InterviewPrepService {
                     return fresh;
                 });
         return new QuestionSet(conceptId, concept.name(), !added.isEmpty(), view(stored, List.of(), userId));
+    }
+
+    /** Generates up to `count` questions spread evenly across covered role concepts so a drill tests breadth. */
+    private QuestionSet generateSpreadQuestions(
+            String userId, InterviewSession session, List<InterviewQuestion> asked,
+            Set<Difficulty> difficulties, int count) {
+        Set<UUID> answeredIds = attempts.findBySessionIdOrderBySubmittedAtAsc(session.getId()).stream()
+                .map(InterviewAttempt::getQuestionId).collect(Collectors.toSet());
+        List<InterviewQuestion> existingOpen = asked.stream()
+                .filter(q -> difficulties.contains(q.getDifficulty()) && !answeredIds.contains(q.getId()))
+                .toList();
+        if (!existingOpen.isEmpty()) {
+            InterviewQuestion first = existingOpen.get(0);
+            return new QuestionSet(first.getConceptId(), first.getConceptName(), false, view(existingOpen, List.of(), userId));
+        }
+
+        RoleReadiness readiness = readinessService.assess(session.getUserId(), session.getRoleId(), null);
+        List<String> candidateIds = Stream.concat(
+                readiness.gaps().stream().filter(RoleReadiness.Gap::hasMaterial).map(RoleReadiness.Gap::conceptId),
+                readiness.concepts().stream().filter(RoleReadiness.ConceptOption::hasMaterial)
+                        .sorted(Comparator.comparing(c -> c.masteryPct() == null ? 0 : c.masteryPct()))
+                        .map(RoleReadiness.ConceptOption::conceptId)).distinct().toList();
+        if (candidateIds.isEmpty()) {
+            throw new ConflictException("None of your uploaded material covers this role yet. "
+                    + "Upload notes about one of its subjects first");
+        }
+
+        Map<String, Long> times = asked.stream().collect(Collectors.groupingBy(InterviewQuestion::getConceptId, Collectors.counting()));
+        List<String> sortedIds = candidateIds.stream()
+                .sorted(Comparator.comparing(id -> times.getOrDefault(id, 0L)))
+                .toList();
+
+        Map<String, Concept> conceptMap = findConcepts(sortedIds).stream()
+                .collect(Collectors.toMap(Concept::id, c -> c));
+        RoleProfile role = roles.get(session.getRoleId());
+        List<Difficulty> diffCycle = List.of(Difficulty.BASIC, Difficulty.INTERMEDIATE, Difficulty.PRACTICAL);
+
+        List<InterviewQuestion> built = new ArrayList<>();
+        int diffIdx = 0;
+        // Walk candidate concepts in round-robin passes so one un-extractable concept skips cleanly to reach `count`
+        Set<String> unusable = new HashSet<>();
+        int maxPasses = Math.max(1, count);
+        for (int pass = 0; pass < maxPasses && built.size() < count; pass++) {
+            boolean madeProgress = false;
+            for (String cid : sortedIds) {
+                if (built.size() >= count) break;
+                if (unusable.contains(cid)) continue;
+                Concept c = conceptMap.get(cid);
+                if (c == null) { unusable.add(cid); continue; }
+                List<Map<String, Object>> chunks = SourcePassages.find(neo4jClient, cid, MAX_CHUNKS);
+                if (chunks.isEmpty()) { unusable.add(cid); continue; }
+
+                Difficulty chosen = diffCycle.get((diffIdx++) % diffCycle.size());
+                List<String> chosenDiffs = difficulties.contains(chosen)
+                        ? List.of(chosen.name())
+                        : difficulties.stream().map(Enum::name).toList();
+
+                Map<String, Object> body = new HashMap<>(Map.of(
+                        "conceptName", c.name(),
+                        "domain", c.domain(),
+                        "roleTitle", role.title(),
+                        "chunks", forAi(chunks),
+                        "difficulties", chosenDiffs,
+                        "count", 1,
+                        "excludePrompts", Stream.concat(
+                                asked.stream().filter(q -> q.getConceptId().equals(cid)).map(InterviewQuestion::getPromptText),
+                                built.stream().filter(q -> q.getConceptId().equals(cid)).map(InterviewQuestion::getPromptText))
+                                .limit(100).toList()));
+                if (session.getTargetCompany() != null) body.put("targetCompany", session.getTargetCompany());
+
+                try {
+                    GeneratedQuestions generated = aiServiceClient.generateInterviewQuestions(body);
+                    if (!isSound(generated, contents(chunks)) || generated.questions().isEmpty()) {
+                        unusable.add(cid);
+                        continue;
+                    }
+                    GeneratedQuestions.Question q = generated.questions().get(0);
+                    built.add(new InterviewQuestion(session.getId(), cid, c.name(), c.domain(), q.difficulty(),
+                            q.questionType(), q.prompt(), q.expectedKeyPoints(), q.citations(), q.generationMode(), 0));
+                    madeProgress = true;
+                } catch (DependencyException | ConflictException ex) {
+                    log.debug("Skipping spread concept {} for session {}: {}", cid, session.getId(), ex.getMessage());
+                    unusable.add(cid);
+                }
+            }
+            if (!madeProgress) break;
+        }
+        if (built.isEmpty()) {
+            throw new ConflictException("There are no further questions available for this role. Choose another role or add notes.");
+        }
+
+        List<InterviewQuestion> stored = recorder.addQuestions(session,
+                existing -> {
+                    Set<UUID> done = attempts.findBySessionIdOrderBySubmittedAtAsc(session.getId()).stream()
+                            .map(InterviewAttempt::getQuestionId).collect(Collectors.toSet());
+                    return existing.stream().filter(q -> difficulties.contains(q.getDifficulty()) && !done.contains(q.getId())).toList();
+                },
+                next -> {
+                    List<InterviewQuestion> ordered = new ArrayList<>(built.size());
+                    for (int i = 0; i < built.size(); i++) {
+                        InterviewQuestion q = built.get(i);
+                        ordered.add(new InterviewQuestion(session.getId(), q.getConceptId(), q.getConceptName(), q.getDomain(),
+                                q.getDifficulty(), q.getQuestionType(), q.getPromptText(), q.getExpectedKeyPoints(),
+                                q.getSourceCitations(), q.getGenerationMode(), next + i));
+                    }
+                    return ordered;
+                });
+        InterviewQuestion lead = stored.get(0);
+        return new QuestionSet(lead.getConceptId(), lead.getConceptName(), true, view(stored, List.of(), userId));
     }
 
     private List<InterviewQuestion> unanswered(
@@ -491,6 +605,7 @@ public class InterviewPrepService {
         RoleReadiness readiness = getReadiness(userId, roleId, null);
 
         List<String> gapIds = readiness.gaps().stream()
+                .filter(RoleReadiness.Gap::hasMaterial)
                 .map(RoleReadiness.Gap::conceptId)
                 .limit(8)
                 .toList();
@@ -541,6 +656,7 @@ public class InterviewPrepService {
                 item.put("sourceTitle", topChunk != null ? topChunk.get("title") : null);
                 item.put("sourcePage", topChunk != null ? topChunk.get("page") : null);
                 item.put("quickPrompt", "Explain " + cname + " in 60 seconds: definition, how it works, and 1 trade-off.");
+                item.put("hasMaterial", g != null && g.hasMaterial());
                 highYield.add(item);
             }
         }

@@ -32,6 +32,9 @@ FEYNMAN_CONTRADICTION_MARGIN = float(os.getenv("FEYNMAN_CONTRADICTION_MARGIN", "
 FEYNMAN_COVERAGE_SIMILARITY_MIN = float(os.getenv("FEYNMAN_COVERAGE_SIMILARITY_MIN", "0.75"))
 # How much further from the concept than the closest one a source sentence may be and still be a key point.
 FEYNMAN_KEY_POINT_MARGIN = float(os.getenv("FEYNMAN_KEY_POINT_MARGIN", "0.05"))
+# When two sources contradict each other: how sure the NLI model has to be in both directions, and how close the sentences
+SOURCE_CONTRADICTION_MIN = float(os.getenv("SOURCE_CONTRADICTION_MIN", "0.97"))
+SOURCE_CONTRADICTION_SIMILARITY_MIN = float(os.getenv("SOURCE_CONTRADICTION_SIMILARITY_MIN", "0.76"))
 
 # Interview prep. How similar an answer has to be to an expected point to cover it when neither implies the other.
 INTERVIEW_POINT_SIMILARITY_MIN = float(os.getenv("INTERVIEW_POINT_SIMILARITY_MIN", "0.88"))

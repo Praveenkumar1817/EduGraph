@@ -31,14 +31,14 @@ export default function StartInterviewModal({ userId, competencies, busy, error,
 
   return (
     <Modal wide title="Start an interview" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-5">
+      <form onSubmit={submit} className="space-y-4">
         <fieldset>
           <legend className="label-text mb-1.5">Kind of round</legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {modes.map((m) => (
-              <button key={m.mode} type="button" aria-pressed={m === mode} onClick={() => { setMode(m); setChosen([]); setMinutes(null); }} className={`choice !block !py-3 ${m === mode ? 'choice-picked' : ''}`}>
+              <button key={m.mode} type="button" aria-pressed={m === mode} onClick={() => { setMode(m); setChosen([]); setMinutes(null); }} className={`choice !block !py-2.5 ${m === mode ? 'choice-picked' : ''}`}>
                 <span className="block text-sm font-semibold">{m.label}</span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-ink-2">{m.about}</span>
+                <span className="mt-0.5 block text-xs leading-snug text-ink-2">{m.about}</span>
               </button>
             ))}
           </div>
@@ -56,7 +56,7 @@ export default function StartInterviewModal({ userId, competencies, busy, error,
         {subjects.length > 1 && (
           <fieldset>
             <legend className="label-text mb-1.5">About</legend>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
               <button type="button" aria-pressed={chosen.length === 0} onClick={() => setChosen([])} className={`h-8 px-2.5 text-xs ${navItem(chosen.length === 0)}`}>What matters most and is known least</button>
               {subjects.map((c) => {
                 const on = chosen.includes(c.id);
@@ -74,7 +74,7 @@ export default function StartInterviewModal({ userId, competencies, busy, error,
           </Labeled>
         )}
         {error && <Notice tone="risk" icon={CircleAlert} role="alert">{error}</Notice>}
-        <div className="flex justify-end gap-2">
+        <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t bg-surface px-5 py-3">
           <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn-primary" disabled={busy || !mode || needsProject}>{busy && <Spinner />}{busy ? 'Finding the first question' : 'Start'}</button>
         </div>

@@ -527,4 +527,34 @@ class InterviewPrepServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.convertToGoal("ann", s.id(), new ConvertToGoal(10, 5, null)));
         assertThrows(IllegalArgumentException.class, () -> service.convertToGoal("ann", s.id(), new ConvertToGoal(10, 45, List.of("nope"))));
     }
+
+    @Test
+    void spreadConceptsDistributesQuestionsAcrossRoleConcepts() {
+        Session s = start("ann");
+        QuestionSet created = service.generateQuestions("ann", s.id(), new GenerateQuestions(null, null, 2, true));
+
+        assertTrue(created.created());
+        assertEquals(2, created.questions().size());
+        assertEquals(Set.of("process", "deadlock"),
+                created.questions().stream().map(InterviewViews.Question::conceptId).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
+    void notVerifiableAnswerWithoutContradictionDoesNotPenalizeBkt() {
+        Session s = start("ann");
+        InterviewViews.Question q = ask(s).get(0);
+        String msg = "This topic is not in the uploaded slides.";
+        grade(new InterviewEvaluation(
+                20, NEEDS_IMPROVEMENT, 0.0, 0, 1, 0, 0, 0, 1, 0, 2,
+                List.of(sentence(msg, NOT_VERIFIABLE)),
+                List.of(new KeyPoint(FOREVER, PointStatus.MISSING, null, null),
+                        new KeyPoint(BREAK, PointStatus.MISSING, null, null)),
+                "Not covered in your uploaded notes.", null, null));
+
+        AnswerResult res = answer(s, q, msg);
+
+        assertFalse(res.attempt().bktCounted());
+        assertEquals(InterviewRecorder.NOT_COVERED_IN_MATERIAL, res.attempt().bktReason());
+        verify(states, never()).updateFromObservation(any(), any(), any(), any());
+    }
 }

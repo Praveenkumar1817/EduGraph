@@ -7,6 +7,7 @@ import com.project.knowledgegraph.learning.service.AssessmentSubmission;
 import com.project.knowledgegraph.learning.service.DiagnosticAssessmentService;
 import com.project.knowledgegraph.learning.service.GapDiagnosisService;
 import com.project.knowledgegraph.learning.service.LearningService;
+import com.project.knowledgegraph.learning.service.StudyGuideService;
 import com.project.knowledgegraph.learning.service.WhatIfSimulatorService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -24,6 +25,7 @@ public class LearningController {
     private final WhatIfSimulatorService simulatorService;
     private final DiagnosticAssessmentService diagnosticService;
     private final AssessmentAttemptService attemptService;
+    private final StudyGuideService studyGuideService;
     private final CurrentUser currentUser;
 
     public LearningController(
@@ -32,12 +34,14 @@ public class LearningController {
             WhatIfSimulatorService simulatorService,
             DiagnosticAssessmentService diagnosticService,
             AssessmentAttemptService attemptService,
+            StudyGuideService studyGuideService,
             CurrentUser currentUser) {
         this.learningService = learningService;
         this.gapDiagnosisService = gapDiagnosisService;
         this.simulatorService = simulatorService;
         this.diagnosticService = diagnosticService;
         this.attemptService = attemptService;
+        this.studyGuideService = studyGuideService;
         this.currentUser = currentUser;
     }
 
@@ -198,5 +202,28 @@ public class LearningController {
             return ResponseEntity.badRequest().build();
         }
         return ResponseEntity.ok(learningService.compareNotes(referenceId, notesId));
+    }
+
+    @GetMapping("/concepts/{id}/study-guide")
+    public ResponseEntity<Map<String, Object>> getConceptStudyGuide(
+            @PathVariable("id") String conceptId,
+            @RequestParam(value = "userId", required = false) String userId) {
+        return ResponseEntity.ok(studyGuideService.buildStudyGuide(currentUser.id(userId), conceptId));
+    }
+
+    @PostMapping("/concepts/{id}/fetch-material")
+    public ResponseEntity<Map<String, Object>> fetchConceptStudyMaterial(
+            @PathVariable("id") String conceptId,
+            @RequestParam(value = "userId", required = false) String userId) {
+        return ResponseEntity.ok(studyGuideService.fetchAndImportMaterial(currentUser.id(userId), conceptId));
+    }
+
+    @GetMapping("/study-guide")
+    public ResponseEntity<Map<String, Object>> getTopicStudyGuide(
+            @RequestParam(value = "competencyId", required = false) String competencyId,
+            @RequestParam(value = "title", required = false) String title,
+            @RequestParam(value = "domain", required = false) String domain,
+            @RequestParam(value = "userId", required = false) String userId) {
+        return ResponseEntity.ok(studyGuideService.buildCompetencyStudyGuide(currentUser.id(userId), competencyId, title, domain));
     }
 }

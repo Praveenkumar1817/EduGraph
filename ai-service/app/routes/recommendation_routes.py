@@ -2,13 +2,16 @@ import json
 import logging
 import math
 import re
-from typing import List, Optional
+from typing import List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services import feynman_service
 from app.services.embedding_service import embedding_service
+from app.services.false_statements import contradiction_of
 from app.services.ollama_client import ollama_client
+from app.services.text_cleaner import clean_passage, extract_ranked_sentences, is_code_like
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +96,8 @@ class VerifyExplanationResponse(BaseModel):
     coveredPoints: List[str]
     missingPoints: List[str]
     misconceptions: List[str]
+    # Sentences that the notes neither support nor contradict. They may be right.
+    unverifiedPoints: List[str] = []
 
 
 class StudyDeckItemInput(BaseModel):
@@ -223,57 +228,183 @@ def _generate_quiz_with_ollama(concept_name: str, chunks: List[ChunkInput]) -> L
     return []
 
 
+_DOMAIN_DISTRACTORS = {
+    "OS": ["Context Switching", "Paging", "Semaphore", "Thrashing", "Virtual Memory", "Spooling", "Interrupt", "Mutex"],
+    "DBMS": ["Normalization", "Transaction", "Indexing", "B+ Tree", "Serialization", "Two-Phase Locking", "Subquery", "Foreign Key"],
+    "DSA": ["Recursion", "Memoization", "Dynamic Programming", "Binary Search", "Backtracking", "Graph Traversal", "Heap", "Greedy"],
+    "CN": ["Congestion Control", "Routing", "Handshake", "Subnetting", "Packet Switching", "Flow Control", "DNS", "ARP"],
+    "OOP": ["Polymorphism", "Encapsulation", "Inheritance", "Abstraction", "Interface", "Composition", "Overriding"],
+}
+
+
+def _shorten(statement: str, limit: int = 150) -> str:
+    return statement[:limit] + ("..." if len(statement) > limit else "")
+
+
+def _false_claim(facts: Sequence[str], limit: int = 150) -> Optional[str]:
+    """The opposite of the first of these sentences that has a certain one."""
+    for fact in facts:
+        claim = contradiction_of(clean_passage(fact))
+        if claim:
+            return _shorten(claim, limit)
+    return None
+
+
+def _wrong_statements(concept_name: str, domain: str, seed_idx: int, own_facts: Sequence[str] = (),
+                      foreign_facts: Sequence[Tuple[str, str]] = ()) -> List[str]:
+    """Three statements that are wrong as a description of the concept.
+
+    They are the opposite of what the notes say about it, and, as (name, sentence), what they say about other concepts
+    under the names of those. A sentence about something else is never given the name of this concept: the notes do not
+    say that it is wrong then. "Quick Sort is a divide and conquer algorithm" holds for Merge Sort too.
+    """
+    pool = list(dict.fromkeys(c for c in (_false_claim([f]) for f in own_facts) if c))[:2]
+    name = concept_name.lower()
+    for other, fact in foreign_facts:
+        s = clean_passage(fact)
+        if len(pool) < 3 and 30 <= len(s) and name not in s.lower() and name not in other.lower() \
+                and re.match(rf"(?:(?:an?|the)\s+)?{re.escape(other)}\b", s, re.I) and _shorten(s) not in pool:
+            pool.append(_shorten(s))
+
+    sub = domain.strip() if domain and domain.strip() not in ("General", "Suggested", "") else "systems"
+    # Too absolute to be true of any concept
+    fallbacks = [
+        f"{concept_name} eliminates all state tracking and releases resources immediately without synchronization.",
+        f"{concept_name} works only as long as no other program runs on any computer of the network.",
+        f"{concept_name} automatically resolves conflicts by restarting the entire {sub} subsystem unconditionally.",
+        f"{concept_name} requires manual user confirmation on every operation and never runs in automated pipelines.",
+        f"{concept_name} stores all intermediate structures in unindexed sequential logs with no lookup keys.",
+    ]
+    start = seed_idx % len(fallbacks)
+    return (pool + fallbacks[start:] + fallbacks[:start])[:3]
+
+
+def _is_about_namesake(sentence: str, concept_name: str) -> bool:
+    """Whether the words shared with the concept belong to another name: "Quick Sort" for Merge Sort."""
+    words = set(re.findall(r"[a-z0-9]+", concept_name.lower()))
+    return any(
+        m.group(2).lower() in words and m.group(1).lower() not in words | {"a", "an", "the", "this", "each", "every", "in"}
+        for m in re.finditer(r"\b([A-Z][\w-]*)\s+(?=(\w+))", sentence))
+
+
+def _pick_cloze_term(sentence: str, concept_name: str) -> Optional[str]:
+    words = re.findall(r"\b[A-Za-z]{5,}\b", sentence)
+    cname_lower = concept_name.lower()
+    c_words = set(re.findall(r"[a-z]+", cname_lower))
+    skip = {"which", "where", "there", "these", "those", "about", "using", "between", "covered", "concept", "material",
+            "leetcode", "problem", "simple", "other", "state", "their", "while", "cannot", "always", "never", "first"}
+    candidates = [
+        w for w in words
+        if w.lower() not in c_words
+        and w.lower() not in cname_lower
+        and w.lower() not in skip
+        and len(re.findall(r"\b" + re.escape(w) + r"\b", sentence, re.I)) == 1
+    ]
+    return candidates[len(candidates) // 2] if candidates else None
+
+
+def _cloze_distractors(target_term: str, concept_name: str, domain: str, term_pool: Sequence[str], seed_idx: int) -> List[str]:
+    is_upper = target_term[:1].isupper()
+    cname_lower = concept_name.lower()
+    out: List[str] = []
+    dom_terms = _DOMAIN_DISTRACTORS.get(domain.upper(), [])
+    for cand in [*term_pool, *dom_terms, "allocation", "synchronization", "latency", "isolation", "throughput", "indexing", "deadlock", "recursion"]:
+        clean_t = cand.strip()
+        if not clean_t or clean_t.lower() == target_term.lower() or clean_t.lower() == cname_lower:
+            continue
+        if " " in clean_t and len(clean_t) > 18:
+            continue
+        fmt = clean_t if any(ch.isupper() for ch in clean_t[1:]) else (clean_t.capitalize() if is_upper else clean_t.lower())
+        if fmt not in out:
+            out.append(fmt)
+        if len(out) >= 3:
+            break
+    return out[:3]
+
+
 def _generate_extractive_quiz(concept_name: str, domain: str, chunks: List[ChunkInput]) -> List[MicroQuizQuestion]:
-    """Deterministic, 100% source-grounded fallback MCQ generator when Ollama is offline."""
-    fact_pool = []
+    """Deterministic, 100% source-grounded MCQ generator when Ollama is offline."""
+    ranked_facts: List[Tuple[str, ChunkInput]] = []
+    loosely_related: List[Tuple[str, ChunkInput]] = []
+    seen_norm = set()
+
     for ch in chunks:
-        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", ch.content) if 35 <= len(s.strip()) <= 260]
-        for s in sents:
-            fact_pool.append((s, ch))
-            if len(fact_pool) >= 12:
-                break
+        for s in extract_ranked_sentences(ch.content, concept_name):
+            norm = re.sub(r"\W+", "", s.lower())[:80]
+            if norm in seen_norm:
+                continue
+            seen_norm.add(norm)
+            if concept_name.lower() in s.lower():
+                ranked_facts.append((s, ch))
+            elif any(t in s.lower() for t in re.findall(r"[a-z0-9]{3,}", concept_name.lower())) \
+                    and not _is_about_namesake(s, concept_name):
+                loosely_related.append((s, ch))
+    ranked_facts += loosely_related
+
+    if not ranked_facts:
+        for ch in chunks:
+            for s in extract_ranked_sentences(ch.content, concept_name):
+                norm = re.sub(r"\W+", "", s.lower())[:80]
+                if norm not in seen_norm or not ranked_facts:
+                    seen_norm.add(norm)
+                    ranked_facts.append((s, ch))
+
+    if not ranked_facts and chunks:
+        for ch in chunks:
+            cleaned = clean_passage(ch.content)
+            for raw_s in re.split(r"(?<=[.!?])\s+|\n+", cleaned):
+                st = raw_s.strip()
+                if len(st) >= 30:
+                    ranked_facts.append((st, ch))
+            if not ranked_facts and cleaned:
+                ranked_facts.append((cleaned[:180], ch))
+
+    stems = [
+        f"Based on your notes ({{title}}, p.{{page}}), which statement accurately defines or describes {concept_name}?",
+        f"In {domain if domain and domain != 'General' else 'your notes'}, how does {concept_name} work according to {{title}} (p.{{page}})?",
+        f"Which takeaway from {{title}} (p.{{page}}) applies directly to {concept_name}?",
+    ]
 
     questions: List[MicroQuizQuestion] = []
     for i in range(3):
-        if i < len(fact_pool):
-            fact, src = fact_pool[i]
-            short_fact = fact[:150] + ("..." if len(fact) > 150 else "")
-            distractors = [
-                f"It is an unrelated hardware interrupt mechanism outside {domain}.",
-                f"It strictly prohibits any form of indexing or state persistence in {domain}.",
-                f"It replaces all prerequisite foundations with random unverified heuristics."
-            ]
-            # Rotate correctIndex deterministically so answer isn't always option A
-            correct_idx = i % 4
-            options = distractors[:]
-            options.insert(correct_idx, short_fact)
-            questions.append(MicroQuizQuestion(
-                question=f"Based on your notes ({src.resourceTitle}, p.{src.pageNumber}), which statement accurately describes {concept_name}?",
-                options=options,
-                correctIndex=correct_idx,
-                explanation=f"Verbatim from {src.resourceTitle} (Page {src.pageNumber}): \"{short_fact}\"",
-                resourceId=src.resourceId,
-                resourceTitle=src.resourceTitle,
-                pageNumber=src.pageNumber
-            ))
-        else:
-            src = chunks[0] if chunks else ChunkInput(content=concept_name)
-            correct_idx = i % 4
-            options = [
-                f"It is deprecated and never appears in {domain} curricula.",
-                f"It is an optional UI styling rule unrelated to {concept_name}.",
-                f"It cannot be connected to any prerequisite concepts."
-            ]
-            options.insert(correct_idx, f"{concept_name} is a core {domain} concept covered in {src.resourceTitle}.")
-            questions.append(MicroQuizQuestion(
-                question=f"How does {concept_name} fit into your {domain} study material?",
-                options=options,
-                correctIndex=correct_idx,
-                explanation=f"Covered in {src.resourceTitle} (Page {src.pageNumber}).",
-                resourceId=src.resourceId,
-                resourceTitle=src.resourceTitle,
-                pageNumber=src.pageNumber
-            ))
+        fact, src = ranked_facts[i % len(ranked_facts)]
+        short_fact = fact[:150] + ("..." if len(fact) > 150 else "")
+        # Question 2 (index 1) attempts a term-cloze question when a distinct term exists and is verbatim in source
+        if i == 1 and not is_code_like(fact):
+            target_term = _pick_cloze_term(fact, concept_name)
+            if target_term and target_term in src.content:
+                cloze_sent = re.sub(r"\b" + re.escape(target_term) + r"\b", "_____", fact, count=1)
+                distractors = _cloze_distractors(target_term, concept_name, domain, [], i)
+                correct_idx = (i + 1) % 4
+                options = distractors[:]
+                options.insert(correct_idx, target_term)
+                questions.append(MicroQuizQuestion(
+                    question=f"Complete this key mechanism of {concept_name} ({src.resourceTitle}, p.{src.pageNumber}):\n\"{cloze_sent}\"",
+                    options=options,
+                    correctIndex=correct_idx,
+                    explanation=f"From {src.resourceTitle} (Page {src.pageNumber}): \"{fact}\"",
+                    resourceId=src.resourceId,
+                    resourceTitle=src.resourceTitle,
+                    pageNumber=src.pageNumber
+                ))
+                continue
+
+        # Other facts first: the opposite of the right answer right next to it would give it away
+        own_facts = [f for f, _ in ranked_facts if f != fact]
+        distractors = _wrong_statements(concept_name, domain, i, own_facts[i:] + own_facts[:i] + [fact])
+        correct_idx = i % 4
+        options = distractors[:]
+        options.insert(correct_idx, short_fact)
+        prompt = stems[i % len(stems)].format(title=src.resourceTitle, page=src.pageNumber)
+        questions.append(MicroQuizQuestion(
+            question=prompt,
+            options=options,
+            correctIndex=correct_idx,
+            explanation=f"Grounded in {src.resourceTitle} (Page {src.pageNumber}): \"{short_fact}\"",
+            resourceId=src.resourceId,
+            resourceTitle=src.resourceTitle,
+            pageNumber=src.pageNumber
+        ))
     return questions
 
 
@@ -291,9 +422,27 @@ def generate_micro_quiz(request: MicroQuizRequest):
     )
 
 
+_MAX_CLAIMS = 6
+
+
+def _credit(verdict) -> float:
+    """What a sentence of an explanation is worth. One that the notes cannot confirm may well be right."""
+    if verdict.classification == feynman_service.ENTAILED:
+        return 0.8
+    if verdict.classification == feynman_service.CONTRADICTED:
+        return 0.0
+    if verdict.confidence is None:  # the notes have nothing about it
+        return 0.1
+    return 0.6 if verdict.supporting else 0.5
+
+
 @router.post("/verify-explanation", response_model=VerifyExplanationResponse)
 def verify_explanation(request: VerifyExplanationRequest):
-    """Verify student's free-text explanation against ground-truth chunks using semantic + DeBERTa-v3 NLI."""
+    """Compares a short explanation with the notes, sentence by sentence, with the judge of the teach-back.
+
+    The explanation as a whole must not be compared with single sentences of the notes: a right answer that covers
+    atomicity and durability "contradicts" a sentence about atomicity alone, as far as the NLI model is concerned.
+    """
     if not request.chunks:
         raise HTTPException(status_code=400, detail="No source chunks linked to this concept.")
 
@@ -313,120 +462,73 @@ def verify_explanation(request: VerifyExplanationRequest):
             misconceptions=[]
         )
 
-    # Extract up to 6 key ground-truth sentences from linked chunks
-    key_facts = []
-    for ch in request.chunks[:4]:
-        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", ch.content) if 30 <= len(s.strip()) <= 260]
-        for s in sents:
-            key_facts.append((s, ch))
-            if len(key_facts) >= 6:
-                break
-        if len(key_facts) >= 6:
-            break
+    chunks = [{"chunk_id": ch.chunkId, "resource_id": ch.resourceId, "resource_title": ch.resourceTitle,
+               "page_number": ch.pageNumber, "content": ch.content} for ch in request.chunks]
+    # A description such as "program in execution" is no sentence, but all there is to compare with
+    facts = feynman_service.extract_facts(chunks, drop_headings=True) or [feynman_service.Fact(chunks[0]["content"][:220].strip(), 0, chunks[0])]
+    claims = (feynman_service.split_claims(request.conceptName, request.explanation) or [request.explanation.strip()])[:_MAX_CLAIMS]
+    assessment = feynman_service.assess(request.conceptName, claims, facts)
+    verdicts = assessment.verdicts
 
-    if not key_facts:
-        key_facts = [(request.chunks[0].content[:220], request.chunks[0])]
+    def cited(fact) -> str:
+        return f"{fact.text[:140]} ({fact.chunk['resource_title']}, p.{fact.chunk['page_number']})"
 
-    exp_emb = embedding_service.generate_embedding(request.explanation)
-    fact_texts = [f[0] for f in key_facts]
-    fact_embs = embedding_service.generate_embeddings(fact_texts)
+    wrong = [v for v in verdicts if v.classification == feynman_service.CONTRADICTED]
+    open_ = [v for v in verdicts if v.classification == feynman_service.UNSUPPORTED]
+    covered = [p for p in assessment.points if p in assessment.covered_facts]
+    missing = [p for p in assessment.points if p not in assessment.covered_facts]
 
-    covered: List[str] = []
-    missing: List[str] = []
-    misconceptions: List[str] = []
-
-    nli_results = []
-    try:
-        pairs = [(f_text, request.explanation) for f_text in fact_texts]
-        nli_results = embedding_service._batch_nli(pairs)
-    except Exception as exc:
-        logger.warning("NLI unavailable in verify_explanation, using semantic fallback: %s", exc)
-
-    entail_sum = 0.0
-    for idx, (f_text, ch) in enumerate(key_facts):
-        sim = _cosine(exp_emb, fact_embs[idx])
-        cite = f"({ch.resourceTitle}, p.{ch.pageNumber})"
-        if idx < len(nli_results):
-            scores = nli_results[idx]["scores"]
-            contra = scores.get("CONTRADICTION", 0.0)
-            entail = scores.get("ENTAILMENT", 0.0)
-            entail_sum += entail
-            if contra >= 0.45:
-                misconceptions.append(f"Contradicts {cite}: \"{f_text[:140]}\"")
-            elif entail >= 0.35 or sim >= 0.58:
-                covered.append(f"{f_text[:140]} {cite}")
-            else:
-                missing.append(f"{f_text[:140]} {cite}")
-        else:
-            if sim >= 0.56:
-                covered.append(f"{f_text[:140]} {cite}")
-            else:
-                missing.append(f"{f_text[:140]} {cite}")
-
-    total = max(1, len(key_facts))
-    max_sim = max((_cosine(exp_emb, fe) for fe in fact_embs), default=0.0)
-    semantic_cov_pct = int(round(max(len(covered) / total, max_sim * 0.85) * 100))
-    nli_acc_pct = int(round((entail_sum / total) * 100)) if nli_results else semantic_cov_pct
-
-    raw_score = (len(covered) / total) - (0.35 * len(misconceptions) / total)
-    if max_sim >= 0.62 and not misconceptions:
-        raw_score = max(raw_score, 0.70)
-
-    comp_score = round(max(0.05, min(0.98, raw_score)), 3)
-    verdict = "STRONG" if comp_score >= 0.75 and not misconceptions else (
-        "MISCONCEPTION_DETECTED" if misconceptions else (
-            "PARTIAL" if comp_score >= 0.40 else "MISSING_KEY_CONCEPTS"
-        )
-    )
+    # Nobody fits every key point into three sentences, so each one that is covered counts on top
+    score = sum(_credit(v) for v in verdicts) / len(verdicts) + 0.1 * len(covered)
+    if wrong:
+        score = min(score, 0.45)
+    score = round(max(0.05, min(0.98, score)), 3)
+    verdict = "MISCONCEPTION_DETECTED" if wrong else (
+        "STRONG" if score >= 0.75 else "PARTIAL" if score >= 0.40 else "MISSING_KEY_CONCEPTS")
+    supported = sum(1.0 if v.classification == feynman_service.ENTAILED else 0.5 * (v.confidence is not None)
+                    for v in verdicts if v not in wrong)
 
     return VerifyExplanationResponse(
         conceptId=request.conceptId,
         conceptName=request.conceptName,
-        comprehensionScore=comp_score,
-        semanticCoveragePct=min(100, max(0, semantic_cov_pct)),
-        nliAccuracyPct=min(100, max(0, nli_acc_pct)),
+        comprehensionScore=score,
+        semanticCoveragePct=round(100 * len(covered) / max(1, len(assessment.points))),
+        nliAccuracyPct=round(100 * supported / len(verdicts)),
         verdict=verdict,
-        coveredPoints=covered[:4],
-        missingPoints=missing[:4],
-        misconceptions=misconceptions[:3]
+        coveredPoints=[cited(p) for p in covered[:4]],
+        missingPoints=[cited(p) for p in missing[:4]],
+        misconceptions=[f'You wrote "{v.claim[:140]}", but: {cited(v.counter[0].fact)}' for v in wrong[:3]],
+        unverifiedPoints=[v.claim[:200] for v in open_[:3]],
     )
 
 
 def _is_code_fragment(s: str) -> bool:
-    if re.search(r"(\{|\}|;|=>|===|!==|->|\b(?:SELECT|INSERT|UPDATE|CREATE TABLE|FROM\s+\w+\s+WHERE)\b)", s, re.I):
-        return True
-    if re.search(r"\b(?:for|while|if)\s*\(|\b(?:public|private|static|void|const|let|var|def|class)\s+\w+|\bnew\s+\w+[<(]", s):
-        return True
-    symbols = sum(1 for ch in s if ch in "{}[]();=<>*+-/")
-    return len(s) > 0 and (symbols / len(s)) > 0.08
+    return is_code_like(s)
 
 
 def _clean_pdf_prose(text: str) -> str:
-    cleaned = re.sub(r"https?://\S+|www\.\S+|@\w+", " ", text or "")
-    cleaned = re.sub(r"\bPa\s+ern\b", "Pattern", cleaned)
-    cleaned = re.sub(r"\blet\s+s\b", "let's", cleaned, flags=re.I)
-    return re.sub(r"\s+", " ", cleaned).strip()
+    return clean_passage(text)
 
 
-def _extract_clean_sentences(text: str) -> List[str]:
-    if not text:
-        return []
-    cleaned = _clean_pdf_prose(text)
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if 30 <= len(s.strip()) <= 220]
-    prose = [
-        s for s in sents
-        if not _is_code_fragment(s) and not re.match(r"^(?:Problem\s+\d+|Leetcode[-:\s])", s, re.I)
-    ]
-    if prose:
-        return prose
-    non_code = [s for s in sents if not _is_code_fragment(s)]
-    return non_code
+def _extract_clean_sentences(text: str, concept_name: str = "") -> List[str]:
+    return extract_ranked_sentences(text, concept_name)
 
 
 def _subject_label(domain: str, resource_title: str) -> str:
     if domain and domain.strip() not in ("Suggested", "General", ""):
         return domain.strip()
     return resource_title.strip() if resource_title and resource_title.strip() else "your study material"
+
+
+def _flashcard_prompt(concept_name: str, fact: str) -> str:
+    low = fact.lower()
+    if any(w in low for w in ("prevent", "avoid", "eliminat", "break")):
+        return f"How does {concept_name} prevent or resolve problems in your notes?"
+    if any(w in low for w in ("cause", "occur", "happen", "when")):
+        return f"When does {concept_name} occur and what happens?"
+    if any(w in low for w in ("require", "condition", "consist", "type", "step")):
+        return f"What are the key conditions or components of {concept_name}?"
+    return f"What is {concept_name}, and why does it matter?"
 
 
 @router.post("/study-deck", response_model=StudyDeckResponse)
@@ -436,25 +538,35 @@ def build_study_deck(request: StudyDeckRequest):
     quiz = []
     all_names = list(dict.fromkeys(it.conceptName for it in request.items if it.conceptName))
 
-    for idx, item in enumerate(request.items):
-        sents = _extract_clean_sentences(item.content)
+    # First pass: resolve a crisp, complete best_fact for every item so items can cross-distract cleanly
+    prepared = []
+    for item in request.items:
+        sents = _extract_clean_sentences(item.content, item.conceptName)
         subject = _subject_label(item.domain, item.resourceTitle)
+        desc = item.description.strip()
         if sents:
             best_fact = sents[0]
-        elif len(item.description.strip()) >= 20:
-            best_fact = item.description.strip()
+        elif len(desc) >= 25 and desc[:1].isupper():
+            best_fact = desc
         else:
-            raw_clean = _clean_pdf_prose(item.content)
-            best_fact = (
-                f"{item.conceptName} is a {subject} concept covered in {item.resourceTitle} (p. {item.pageNumber})."
-                if _is_code_fragment(raw_clean) or len(raw_clean) < 25
-                else raw_clean[:180].strip()
-            )
-        back_text = item.description.strip() if len(item.description.strip()) >= 25 else best_fact
+            best_fact = f"{item.conceptName} is covered in {item.resourceTitle} (p. {item.pageNumber})."
+        extra_fact = sents[1] if len(sents) > 1 and sents[1] != best_fact else ""
+        if len(desc) >= 25 and (not sents or item.conceptName.lower() not in best_fact.lower()):
+            back_text = f"{desc} {best_fact}".strip() if best_fact and desc != best_fact else desc
+        elif extra_fact:
+            back_text = f"{best_fact} {extra_fact}".strip()
+        else:
+            back_text = best_fact
+        prepared.append((item, subject, best_fact, back_text))
+
+    for idx, (item, subject, best_fact, back_text) in enumerate(prepared):
+        foreign_facts = [(it.conceptName, bf) for j, (it, _, bf, _) in enumerate(prepared) if j != idx]
+        other_names = [n for n in all_names if n.lower() != item.conceptName.lower()]
 
         flashcards.append({
             "id": item.conceptId,
-            "front": item.conceptName,
+            "conceptName": item.conceptName,
+            "front": _flashcard_prompt(item.conceptName, best_fact),
             "domain": subject,
             "back": back_text,
             "keyFact": best_fact,
@@ -465,37 +577,13 @@ def build_study_deck(request: StudyDeckRequest):
             "pageNumber": item.pageNumber,
         })
 
-        # Multi-format quiz generation (rotates across 3 distinct cognitive formats)
+        # Multi-format quiz generation using real concepts & real contrasting facts from the deck
         fmt = idx % 3
         if fmt == 1:
-            # Format 2: Cloze / Fill-in-the-Key-Term inside a clean single prose sentence
-            words = re.findall(r"\b[A-Za-z]{5,}\b", best_fact)
-            cname_lower = item.conceptName.lower()
-            c_words = set(re.findall(r"[a-z]+", cname_lower))
-            candidates = [
-                w for w in words
-                if w.lower() not in c_words
-                and w.lower() not in cname_lower
-                and w.lower() not in {"which", "where", "there", "these", "those", "about", "using", "between", "covered", "concept", "material", "leetcode", "problem"}
-                and len(re.findall(r"\b" + re.escape(w) + r"\b", best_fact, re.I)) == 1
-            ]
-            if candidates and not _is_code_fragment(best_fact):
-                target_term = candidates[len(candidates) // 2]
+            target_term = _pick_cloze_term(best_fact, item.conceptName)
+            if target_term and not _is_code_fragment(best_fact):
                 cloze_sent = re.sub(r"\b" + re.escape(target_term) + r"\b", "_____", best_fact, count=1)
-                distractor_terms: List[str] = []
-                for n in all_names:
-                    clean_n = n.strip()
-                    if clean_n.lower() != target_term.lower() and clean_n.lower() != cname_lower and " " not in clean_n and clean_n not in distractor_terms:
-                        distractor_terms.append(clean_n.lower() if target_term.islower() else clean_n)
-                    if len(distractor_terms) >= 3:
-                        break
-                fallback_terms = ["complexity", "traversal", "recursion", "partition", "iteration", "memory"]
-                for ft in fallback_terms:
-                    if len(distractor_terms) >= 3:
-                        break
-                    cand_ft = ft.capitalize() if target_term[0].isupper() else ft
-                    if cand_ft.lower() != target_term.lower() and cand_ft not in distractor_terms:
-                        distractor_terms.append(cand_ft)
+                distractor_terms = _cloze_distractors(target_term, item.conceptName, subject, other_names, idx)
                 opts = distractor_terms[:3] + [target_term]
                 rot = (idx + 1) % 4
                 opts = opts[rot:] + opts[:rot]
@@ -516,14 +604,33 @@ def build_study_deck(request: StudyDeckRequest):
             fmt = 0
 
         if fmt == 0:
-            # Format 1: Mechanism / Statement Verification MCQ
+            # If the fact names the concept cleanly and we have >= 3 other concept names, use Term Identification!
+            masked = re.sub(r"\b" + re.escape(item.conceptName) + r"s?\b", "_____", best_fact, flags=re.I)
+            if masked != best_fact and len(other_names) >= 3:
+                pool_names = other_names[(idx % len(other_names)):] + other_names[:(idx % len(other_names))]
+                opts = pool_names[:3] + [item.conceptName]
+                rot = idx % 4
+                rotated = opts[rot:] + opts[:rot]
+                quiz.append({
+                    "id": f"q-{item.conceptId}",
+                    "conceptId": item.conceptId,
+                    "conceptName": item.conceptName,
+                    "questionType": "CONCEPT_IDENTIFICATION",
+                    "prompt": f"Which {subject} concept matches this explanation from {item.resourceTitle} (p.{item.pageNumber})?\n\"{masked[:190]}\"",
+                    "options": rotated,
+                    "answer": item.conceptName,
+                    "explanation": f"Grounded in {item.resourceTitle} (Page {item.pageNumber}): \"{best_fact[:170]}\"",
+                    "resourceId": item.resourceId,
+                    "resourceTitle": item.resourceTitle,
+                    "pageNumber": item.pageNumber,
+                })
+                continue
+
             true_stmt = best_fact[:150] + ("..." if len(best_fact) > 150 else "")
-            options = [
-                true_stmt,
-                f"{item.conceptName} only applies to physical hardware interrupts and cannot be used in {subject}.",
-                f"{item.conceptName} removes the need for any prerequisite data structures or algorithmic steps.",
-                f"{item.conceptName} is deprecated and never appears in {subject} problems.",
-            ]
+            own_facts = [s for s in _extract_clean_sentences(item.content, item.conceptName)
+                         if item.conceptName.lower() in s.lower() and s != best_fact]
+            distractors = _wrong_statements(item.conceptName, subject, idx, own_facts, foreign_facts)
+            options = [true_stmt, *distractors]
             rot = idx % 4
             rotated = options[rot:] + options[:rot]
             quiz.append({
@@ -540,14 +647,14 @@ def build_study_deck(request: StudyDeckRequest):
                 "pageNumber": item.pageNumber,
             })
         else:
-            # Format 3: True / False Spot-the-Error
-            make_false = (idx % 2 == 1)
-            if make_false:
-                claim = f"{item.conceptName} runs only as a hardware interrupt and is unrelated to {subject} workflows."
+            # Without a statement that is certain to be false, a true one is asked
+            fake_claim = _false_claim([best_fact], 165) if idx % 2 == 1 else None
+            if fake_claim:
                 ans = "False — Contradicts notes"
-                expl = f"False. From {item.resourceTitle} (p.{item.pageNumber}): \"{best_fact[:140]}\""
+                expl = f"False. From {item.resourceTitle} (p.{item.pageNumber}): \"{best_fact[:150]}\""
+                claim = fake_claim
             else:
-                claim = best_fact[:160]
+                claim = best_fact[:165]
                 ans = "True — Supported by notes"
                 expl = f"True. Verified in {item.resourceTitle} (Page {item.pageNumber})."
             quiz.append({

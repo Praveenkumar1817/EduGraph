@@ -63,6 +63,12 @@ public class KnowledgeAnalysisController {
         return ResponseEntity.ok().build();
     }
 
+    /** Compares a few more passages of different sources. Call it again as long as any remain. */
+    @PostMapping("/conflicts/compare")
+    public Map<String, Object> compareSources() {
+        return analysisService.compareSources();
+    }
+
     @PostMapping("/conflicts/nli")
     public ResponseEntity<Map<String, Object>> classifyConflictNli(@RequestBody Map<String, String> payload) {
         String chunkAId = payload.get("chunkAId");

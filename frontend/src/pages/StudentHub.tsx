@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import axios from 'axios';
 import GroundedAnswer from '../components/GroundedAnswer';
 import LearningOutlook from '../components/LearningOutlook';
+import StudyDrawer, { type StudyTarget } from '../components/StudyDrawer';
 import PlacementNextStep from '../components/placement/PlacementNextStep';
 import { HeaderActions } from '../components/shell';
 import { Badge, Card, Count, EmptyState, humanize, Labeled, LoadError, Meter, Notice, Page, RadialRing, reasonOf, Skeleton, Spinner, StatusBadge, TelemetryPills } from '../components/kit';
@@ -88,6 +89,7 @@ export default function StudentHub() {
   const [searchResult, setSearchResult] = useState<any>(null);
   const [topGaps, setTopGaps] = useState<any[]>([]);
   const [outlookVersion, setOutlookVersion] = useState(0);
+  const [studyTarget, setStudyTarget] = useState<StudyTarget | null>(null);
   const [baseState, setBaseState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [deckState, setDeckState] = useState<'loading' | 'ready' | 'failed'>('loading');
 
@@ -225,7 +227,8 @@ export default function StudentHub() {
       if (d.warnings?.length > 0) {
         lines.push('## Flagged Conflicts / Deviations');
         d.warnings.forEach((w: any) => {
-          lines.push(`- **${w.conceptName}:** ${w.sourceA} vs. ${w.sourceB} (similarity ${w.similarity})`);
+          lines.push(`- **${w.conceptName}:** ${w.sourceA} vs. ${w.sourceB}`);
+          if (w.sentenceA) lines.push(`  - ${w.sourceA}: "${w.sentenceA}"`, `  - ${w.sourceB}: "${w.sentenceB}"`);
         });
         lines.push('');
       }
@@ -395,24 +398,36 @@ export default function StudentHub() {
                     <Meter label="Cards seen" total={flashcards.length} parts={[{ value: cardIndex + 1, tone: 'accent', label: 'Seen' }]} />
                     <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4 sm:px-6">
                       <div className="flex flex-wrap gap-1.5">
+                        {currentCard.conceptName && <Badge tone="accent">{currentCard.conceptName}</Badge>}
                         <Badge>{displayDomain(currentCard.domain)}</Badge>
                         <TelemetryPills mastery={currentCard.masteryPct} recall={currentCard.retrievabilityPct} />
                       </div>
-                      <span className="mono-metric text-xs text-ink-3">{cardIndex + 1} / {flashcards.length}</span>
+                      <div className="flex items-center gap-2">
+                        {currentCard.id && (
+                          <button
+                            type="button"
+                            onClick={() => setStudyTarget({ conceptId: currentCard.id, title: currentCard.conceptName || currentCard.front, domain: displayDomain(currentCard.domain) })}
+                            className="btn-ghost btn-sm text-xs"
+                          >
+                            <BookOpen className="h-3.5 w-3.5" /> Study guide
+                          </button>
+                        )}
+                        <span className="mono-metric text-xs text-ink-3">{cardIndex + 1} / {flashcards.length}</span>
+                      </div>
                     </div>
 
                     <div onClick={() => setFlipped(!flipped)} className="flex min-h-52 cursor-pointer flex-col px-5 pb-4 sm:px-6">
                       {/* The key restarts the animation when the card turns or changes */}
                       <div key={`${cardIndex}-${flipped}`} className="flex flex-1 flex-col justify-center py-6 motion-safe:animate-card-flip">
                         {!flipped ? (
-                          <div className="text-balance text-center text-2xl font-semibold tracking-tight">{currentCard.front}</div>
+                          <div className="text-balance text-center text-xl font-semibold tracking-tight sm:text-2xl">{currentCard.front}</div>
                         ) : (
                           <div className="space-y-2">
-                            <div className="text-base font-semibold tracking-tight">{currentCard.front}</div>
+                            <div className="text-base font-semibold tracking-tight">{currentCard.conceptName || currentCard.front}</div>
                             <p className="text-[15px] leading-relaxed">{currentCard.back}</p>
                             <p className="text-xs text-ink-3">
                               Source:{' '}
-                              <Link to={`/resources/${currentCard.resourceId}`} onClick={(e) => e.stopPropagation()} className="text-link">
+                              <Link to={`/resources/${currentCard.resourceId}?page=${currentCard.pageNumber || 1}`} onClick={(e) => e.stopPropagation()} className="text-link">
                                 {currentCard.resourceTitle}, p. {currentCard.pageNumber}
                               </Link>
                             </p>
@@ -619,15 +634,34 @@ export default function StudentHub() {
                       {rec.reasons?.length > 0 && (
                         <p className="mt-1 text-[13px] leading-relaxed text-ink-2"><span className="font-medium text-ink">Why now:</span> {rec.reasons.slice(0, 2).join('. ')}</p>
                       )}
+                      {rec.topResourceId ? (
+                        <p className="mt-1 text-xs text-ink-3">
+                          Source:{' '}
+                          <Link to={`/resources/${rec.topResourceId}?page=${rec.topPageNumber || 1}`} className="text-link font-medium">
+                            {rec.topResourceTitle}, p. {rec.topPageNumber || 1}
+                          </Link>
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-xs text-ink-3">No uploaded notes cover this yet — open Study guide for what to focus on &amp; sources.</p>
+                      )}
                       {rec.conflictAlert && <p className="mt-1 text-[13px] text-risk">{rec.conflictAlert}</p>}
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {rec.channel && <Badge tone="accent">{humanize(rec.channel)}</Badge>}
                         <TelemetryPills mastery={rec.masteryPct ?? 20} recall={rec.retrievabilityPct} />
                       </div>
                     </div>
-                    <Link to="/intelligence" state={{ startSession: { conceptId: rec.id } }} className="btn-secondary">
-                      Start Session <ArrowRight className="h-4 w-4" />
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setStudyTarget({ conceptId: rec.id, title: rec.name, domain: displayDomain(rec.domain) })}
+                        className="btn-secondary btn-sm"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" /> Study guide
+                      </button>
+                      <Link to="/intelligence" state={{ startSession: { conceptId: rec.id } }} className="btn-primary btn-sm">
+                        Start Session <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -660,7 +694,14 @@ export default function StudentHub() {
                   {topGaps.slice(0, 2).map((g: any) => (
                     <li key={g.conceptId} className="py-3 text-[13px] leading-relaxed text-ink-2">
                       <div className="mb-1 flex items-center justify-between gap-2"><span className="font-medium text-ink">{g.conceptName}</span><StatusBadge status={g.severity} /></div>
-                      {g.diagnosis}
+                      <p>{g.diagnosis}</p>
+                      <button
+                        type="button"
+                        onClick={() => setStudyTarget({ conceptId: g.conceptId, title: g.conceptName })}
+                        className="text-link mt-1.5 inline-flex items-center gap-1 text-xs font-medium"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" /> Study {g.conceptName} &amp; prerequisites →
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -669,6 +710,17 @@ export default function StudentHub() {
           </div>
         </div>
       </LearningOutlook>
+      {studyTarget && (
+        <StudyDrawer
+          target={studyTarget}
+          onClose={() => setStudyTarget(null)}
+          onMaterialAdded={() => {
+            loadBase();
+            loadDeck(selectedTopic);
+            setOutlookVersion((v) => v + 1);
+          }}
+        />
+      )}
     </Page>
   );
 }
